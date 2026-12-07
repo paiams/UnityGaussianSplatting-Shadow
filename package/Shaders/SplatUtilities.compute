@@ -771,7 +771,17 @@ void CSCalcSharedLightData(uint3 id : SV_DispatchThreadID)
     if (idx >= _SplatCount)
         return;
 
+    bool deleted = false;
+    if (_SplatBitsValid)
+        deleted = (_SplatDeletedBits.Load((idx / 32) * 4) & (1u << (idx & 31))) != 0;
+
     SplatData splat = LoadSplatDataForShadows(idx);
+    if (deleted || IsSplatCut(splat.pos))
+    {
+        _SharedLightDataOutput[idx] = (SharedLightData)0;
+        return;
+    }
+
     SharedLightData sharedLightData = (SharedLightData)0;
 
     sharedLightData.splatLocalPos = splat.pos;
@@ -818,6 +828,12 @@ void CSCalcLightViewData (uint3 id : SV_DispatchThreadID)
 
     // 1. 원본 스플랫 데이터 로드 (CSCalcViewData와 동일)
     SharedLightData sharedLightData = _SharedLightDataInput[idx];
+    if (sharedLightData.opacity <= 0.0f)
+    {
+        _LightSplatViewDataOutput[idx] = (LightViewData)0;
+        return;
+    }
+
     LightViewData lightView = (LightViewData)0;
     
     // // 2. 월드 좌표 계산 (CSCalcViewData와 동일) >> SharedLightData에서 계산하도록 이동

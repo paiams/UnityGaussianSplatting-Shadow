@@ -38,9 +38,9 @@ v2f_shadow_caster vert_shadow_caster(uint vtxID : SV_VertexID, uint instID : SV_
 {
     v2f_shadow_caster o = (v2f_shadow_caster)0;
     LightViewData lightView = _LightSplatViewDataOutput[instID];
-	float4 centerClipPos = lightView.centerClipPos;
-	bool behindCam = centerClipPos.w <= 0;
-    if (behindCam)
+    float4 centerClipPos = lightView.centerClipPos;
+    bool culled = centerClipPos.w <= 0 || lightView.opacity <= 0;
+    if (culled)
     {
         o.vertex = asfloat(0x7fc00000);
     }
@@ -61,8 +61,6 @@ v2f_shadow_caster vert_shadow_caster(uint vtxID : SV_VertexID, uint instID : SV_
         o.vertex = centerClipPos;
         o.vertex.xy += deltaScreenPos * centerClipPos.w;
     }
-    
-	FlipProjectionIfBackbuffer(o.vertex);
     return o;
 }
 

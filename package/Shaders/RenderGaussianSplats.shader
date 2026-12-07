@@ -16,9 +16,9 @@ CGPROGRAM
 #pragma fragment frag
 #pragma require compute
 #pragma use_dxc
+#pragma multi_compile _ _GS_POINT_SHADOW
 
 #include "GaussianSplatting.hlsl"
-#include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Common.hlsl" 
 
 StructuredBuffer<uint> _OrderBuffer;
 
@@ -26,7 +26,9 @@ struct v2f
 {
     half4 col : COLOR0;
     float2 pos : TEXCOORD0;
-    float3 worldPos : TEXCOORD1; // for shadow
+#if defined(_GS_POINT_SHADOW)
+    float3 worldPos : TEXCOORD1;
+#endif
     float4 vertex : SV_POSITION;
 };
 
@@ -34,8 +36,9 @@ StructuredBuffer<SplatViewData> _SplatViewData;
 ByteAddressBuffer _SplatSelectedBits;
 uint _SplatBitsValid;
 
-TEXTURECUBE(_ShadowCubemap);
-SAMPLER(sampler_ShadowCubemap);
+#if defined(_GS_POINT_SHADOW)
+TextureCube _ShadowCubemap;
+SamplerState sampler_ShadowCubemap;
 
 float3 _PointLightPosition;    // 광원의 월드 좌표
 float _ShadowBias;             // 그림자 바이어스
@@ -58,13 +61,17 @@ bool SamplePointShadow(float3 worldPos)
     float3 absLightVec = abs(lightVec);
     float currentLinearDepth = max(absLightVec.x, max(absLightVec.y, absLightVec.z));
 
-    float shadowMapNonLinearDepth = SAMPLE_TEXTURECUBE(_ShadowCubemap, sampler_ShadowCubemap, lightVec).r;
-    float shadowMapLinear01Depth = LinearEyeDepth(shadowMapNonLinearDepth, _LightZBufferParams);
+    if (currentLinearDepth < _LightNearPlaneGS || currentLinearDepth > _LightFarPlaneGS)
+        return true;
 
-    // 현재 축 기반 깊이가 저장된 깊이(+바이어스)보다 멀면 그림자 판정
-    bool visibility = currentLinearDepth <= shadowMapLinear01Depth + _ShadowBias;
-    return visibility;
+    float shadowMapNonLinearDepth = _ShadowCubemap.Sample(sampler_ShadowCubemap, lightVec).r;
+    float shadowMapLinearDepth = rcp(_LightZBufferParams.z * shadowMapNonLinearDepth + _LightZBufferParams.w);
+    if (shadowMapLinearDepth >= _LightFarPlaneGS - 1e-3)
+        return true;
+
+    return currentLinearDepth <= shadowMapLinearDepth + _ShadowBias;
 }
+#endif
 
 v2f vert (uint vtxID : SV_VertexID, uint instID : SV_InstanceID)
 {
@@ -89,7 +96,9 @@ v2f vert (uint vtxID : SV_VertexID, uint instID : SV_InstanceID)
 		quadPos *= 2;
 
 		o.pos = quadPos;
-        o.worldPos = view.centerWorldPos; // for shadow
+#if defined(_GS_POINT_SHADOW)
+        o.worldPos = view.centerWorldPos;
+#endif
 
 		float2 deltaScreenPos = (quadPos.x * view.axis1 + quadPos.y * view.axis2) * 2 / _ScreenParams.xy;
 		o.vertex = centerClipPos;
@@ -139,12 +148,14 @@ half4 frag (v2f i) : SV_Target
     if (alpha < 1.0/255.0)
         discard;
 
-    half visibility = SamplePointShadow(i.worldPos);
-	half lightIntensity = lerp(_ShadowBrightness, _LightBrightness, visibility);
+#if defined(_GS_POINT_SHADOW)
+    half visibility = SamplePointShadow(i.worldPos) ? 1.0h : 0.0h;
+    half lightIntensity = lerp(_ShadowBrightness, _LightBrightness, visibility);
     half3 finalColor = i.col.rgb * lightIntensity;
-    
-    half4 res = half4(finalColor * alpha, alpha);
-    return res;
+    return half4(finalColor * alpha, alpha);
+#else
+    return half4(i.col.rgb * alpha, alpha);
+#endif
 }
 ENDCG
         }
