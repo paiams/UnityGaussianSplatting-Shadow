@@ -874,9 +874,9 @@ void CSCalcLightViewData(uint3 id : SV_DispatchThreadID)
             float w = centerLightClipPos.w;
             if (w > 0.0001f && w >= _LightNearPlaneGS && w <= _LightFarPlaneGS)
             {
-                // Bound the splat extent before projecting its covariance.
+                // Conservative bound accounting for CalcCovariance2D Jacobian norm (<= sqrt(1+1.3^2)) * 2*sqrt(2) ~= 4.64
                 float traceV = max(0.0f, sharedLightData.cov3d0.x + sharedLightData.cov3d1.x + sharedLightData.cov3d1.z);
-                float margin = 3.0f * _LightObjectMaxScale * sqrt(traceV) + (8.0f * w / max(_LightScreenParams.x, 1.0f));
+                float margin = 5.0f * _LightObjectMaxScale * sqrt(traceV) + (8.0f * w / max(_LightScreenParams.x, 1.0f));
                 if (abs(centerLightClipPos.x) <= w + margin && abs(centerLightClipPos.y) <= w + margin)
                 {
                     float3 cov2d = CalcCovariance2D(sharedLightData.splatLocalPos, sharedLightData.cov3d0, sharedLightData.cov3d1,
