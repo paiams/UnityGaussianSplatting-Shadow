@@ -22,7 +22,6 @@ namespace GaussianSplatting.Runtime
     {
         class GSRenderPass : ScriptableRenderPass
         {
-            const string s_PointShadowKeyword = "_GS_POINT_SHADOW";
             const string GaussianSplatRTName = "_GaussianSplatRT";
             
             const string RenderProfilerTag = "GaussianSplatRenderGraph";
@@ -51,7 +50,7 @@ namespace GaussianSplatting.Runtime
             {
                 var cameraData = frameData.Get<UniversalCameraData>();
                 var resourceData = frameData.Get<UniversalResourceData>();
-                var activeShadowRenderer = FindActiveShadowCaster();
+                var activeShadowRenderer = GaussianSplatRenderSystem.instance.GetActiveShadowRenderer();
                 
                 if (activeShadowRenderer != null)
                 {
@@ -71,13 +70,18 @@ namespace GaussianSplatting.Runtime
                         {
                             data.ShadowRenderer.RenderShadowFacesURP(cmd, cubemap);
                         }
+                        else if (cubemap != null && data.ShadowRenderer.HasValidShadowCubemap)
+                        {
+                            data.ShadowRenderer.TickStaticBufferRelease();
+                        }
                         if (cubemap == null || !data.ShadowRenderer.HasValidShadowCubemap)
                         {
-                            cmd.DisableShaderKeyword(s_PointShadowKeyword);
+                            GaussianSplatRenderSystem.instance.SetActiveShadowCubemap(null);
                             return;
                         }
                         cmd.SetGlobalTexture(s_ShadowCubemap, cubemap);
                         data.ShadowRenderer.SetGlobalShadowParameters(cmd);
+                        GaussianSplatRenderSystem.instance.SetActiveShadowCubemap(cubemap);
                     });
                 }
                 
@@ -107,7 +111,7 @@ namespace GaussianSplatting.Runtime
                     commandBuffer.SetGlobalTexture(s_GaussianSplatRT, data.GaussianSplatRT);
                     CoreUtils.SetRenderTarget(commandBuffer, data.GaussianSplatRT, data.SourceDepth, ClearFlag.Color, Color.clear);
                     if (!data.HasActiveShadow)
-                        commandBuffer.DisableShaderKeyword(s_PointShadowKeyword);
+                        GaussianSplatRenderSystem.instance.SetActiveShadowCubemap(null);
                     Material matComposite = GaussianSplatRenderSystem.instance.SortAndRenderSplats(data.CameraData.camera, commandBuffer);
                     if (matComposite == null)
                         return;
@@ -115,21 +119,6 @@ namespace GaussianSplatting.Runtime
                     Blitter.BlitCameraTexture(commandBuffer, data.GaussianSplatRT, data.SourceTexture, matComposite, 0);
                     commandBuffer.EndSample(GaussianSplatRenderSystem.s_ProfCompose);
                 });
-            }
-            
-            static GaussianSplatShadowRenderer FindActiveShadowCaster()
-            {
-                var splatRenderers = FindObjectsByType<GaussianSplatRenderer>(FindObjectsSortMode.None);
-                foreach (var renderer in splatRenderers)
-                {
-                    if (!renderer.isActiveAndEnabled || !renderer.HasValidAsset || !renderer.HasValidRenderSetup)
-                        continue;
-                    var shadowRenderer = renderer.GetComponent<GaussianSplatShadowRenderer>();
-                    if (shadowRenderer == null || !shadowRenderer.isActiveAndEnabled || shadowRenderer.pointLightTransform == null || shadowRenderer.shadowCasterShader == null)
-                        continue;
-                    return shadowRenderer;
-                }
-                return null;
             }
         }
         

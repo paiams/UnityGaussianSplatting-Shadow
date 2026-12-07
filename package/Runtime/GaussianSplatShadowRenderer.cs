@@ -31,6 +31,9 @@ namespace GaussianSplatting.Runtime
         [Tooltip("그림자 맵 생성 시 이 알파 값보다 낮은 스플랫은 그리지 않습니다.")]
         public float shadowAlphaCutoff = 0.2f;
 
+        [Tooltip("정적 그림자 베이크 완료 후 일정 프레임이 지나면 임시 GPU 버퍼를 해제해 VRAM을 절약합니다.")]
+        public bool releaseTransientBuffersWhenStatic = false;
+
         [Header("셰이더 참조 (Shader Reference)")]
         public Shader shadowCasterShader; // 필수
 
@@ -43,8 +46,16 @@ namespace GaussianSplatting.Runtime
         private Material m_ShadowCasterMaterial;
         private GaussianSplatRenderer m_GaussianSplatRenderer;
         const int kLightViewDataStride = 36; // float4 + two float2 + float opacity
-        const int kSharedLightDataStride = 52; // four float3 + float opacity
-        private bool m_shadowsDirty = true;
+        const int kSharedLightDataStride = 40; // float3 splatLocalPos + float3 cov3d0 + float3 cov3d1 + float opacity
+        const int kIdleFramesBeforeRelease = 4;
+        private bool m_SharedDataDirty = true;
+        private bool m_LightDirty = true;
+        private int m_IdleFramesSinceBake;
+        private int m_LastShadowFrame;
+
+        internal bool HasValidSplatRenderer => m_GaussianSplatRenderer != null &&
+            m_GaussianSplatRenderer.isActiveAndEnabled && m_GaussianSplatRenderer.HasValidAsset &&
+            m_GaussianSplatRenderer.HasValidRenderSetup;
 
         // 이전 상태 저장 변수들
         private Vector3 m_PreviousLightPosition;
@@ -65,7 +76,9 @@ namespace GaussianSplatting.Runtime
 
         // Shader Property IDs
         // 컴퓨트 셰이더 및 섀도우 캐스터 셰이더용 ID
-        private static readonly int s_LightViewMatrixID = Shader.PropertyToID("_LightViewMatrix");
+        private static readonly int s_LightMVPMatrixID = Shader.PropertyToID("_LightMVPMatrix");
+        private static readonly int s_LightObjectMaxScaleID = Shader.PropertyToID("_LightObjectMaxScale");
+        private static readonly int s_LightIndirectArgsID = Shader.PropertyToID("_LightIndirectArgs");
         private static readonly int s_LightModelViewMatrixID = Shader.PropertyToID("_LightModelViewMatrix");
         private static readonly int s_LightProjMatrixID = Shader.PropertyToID("_LightProjMatrix");
         private static readonly int s_LightScreenParamsID_Shadow = Shader.PropertyToID("_LightScreenParams"); // 섀도우캐스터용
@@ -89,6 +102,9 @@ namespace GaussianSplatting.Runtime
         private ComputeShader m_SplatUtilitiesCS;
         private GraphicsBuffer m_LightViewDataBuffer;
         private GraphicsBuffer m_SharedLightDataBuffer;
+        private GraphicsBuffer m_LightIndirectArgsBuffer;
+        private MaterialPropertyBlock m_ShadowMpb;
+        private const int k_CSResetLightIndirectArgsKernel = (int)GaussianSplatRenderer.KernelIndices.ResetLightIndirectArgs;
         private const int k_CSCalcLightViewDataKernel = (int)GaussianSplatRenderer.KernelIndices.CalcLightViewData;
         private const int k_CSCalcSharedLightDataKernel = (int)GaussianSplatRenderer.KernelIndices.CalcSharedLightData;
 
@@ -123,7 +139,7 @@ namespace GaussianSplatting.Runtime
             m_SplatUtilitiesCS = m_GaussianSplatRenderer.CSSplatUtilities;
             bool hasLightKernel = m_SplatUtilitiesCS.HasKernel("CSCalcLightViewData");
             bool hasSharedKernel = m_SplatUtilitiesCS.HasKernel("CSCalcSharedLightData");
-            if (!hasLightKernel || !hasSharedKernel)
+            if (!hasLightKernel || !hasSharedKernel || !m_SplatUtilitiesCS.HasKernel("CSResetLightIndirectArgs"))
             {
                 Debug.LogError($"[{nameof(GaussianSplatShadowRenderer)}] '{m_SplatUtilitiesCS.name}'에서 필요한 컴퓨트 셰이더 커널을 찾을 수 없습니다. 이 컴포넌트를 비활성화합니다.", this);
                 enabled = false;
@@ -131,19 +147,20 @@ namespace GaussianSplatting.Runtime
             }
             
             CleanupResources(); // 이전 리소스 정리 확실히
-            m_shadowsDirty = true;
-            UpdatePreviousSettings();
+            MarkShadowsDirty();
+            GaussianSplatRenderSystem.instance.RegisterShadowRenderer(this);
         }
 
         void OnDisable()
         {
-            Shader.DisableKeyword("_GS_POINT_SHADOW");
+            GaussianSplatRenderSystem.instance.UnregisterShadowRenderer(this);
             CleanupResources();
         }
         
         public void MarkShadowsDirty()
         {
-            m_shadowsDirty = true;
+            m_SharedDataDirty = true;
+            m_LightDirty = true;
         }
 
         void OnValidate()
@@ -151,17 +168,14 @@ namespace GaussianSplatting.Runtime
             if (shadowCubemapResolution < 16) shadowCubemapResolution = 16;
             lightNearPlane = Mathf.Max(0.01f, lightNearPlane);
             if (lightFarPlane <= lightNearPlane) lightFarPlane = lightNearPlane + 0.1f;
-            m_shadowsDirty = true;
+            m_LightDirty = true;
         }
 
         public bool IsRenderNeeded()
         {
             if (!pointLightTransform) return false;
-            if (HasSettingsChanged())
-            {
-                m_shadowsDirty = true;
-            }
-            return m_shadowsDirty || forceCubemapRenderForDebug;
+            m_LightDirty |= HasLightViewChanged();
+            return m_LightDirty || forceCubemapRenderForDebug;
         }
 
         public RenderTextureDescriptor GetShadowFaceDescriptor()
@@ -181,14 +195,11 @@ namespace GaussianSplatting.Runtime
         }
         
         void DispatchSharedDataKernel(CommandBuffer cmd)
-
         {
             cmd.BeginSample(s_ProfCalcSharedData);
             
             m_GaussianSplatRenderer.SetAssetDataOnCS(cmd, GaussianSplatRenderer.KernelIndices.CalcSharedLightData);
             
-            
-            cmd.SetComputeMatrixParam(m_SplatUtilitiesCS, GaussianSplatRenderer.Props.MatrixObjectToWorld, m_GaussianSplatRenderer.transform.localToWorldMatrix);
             cmd.SetComputeFloatParam(m_SplatUtilitiesCS, GaussianSplatRenderer.Props.SplatScale, m_GaussianSplatRenderer.m_SplatScale);
             cmd.SetComputeFloatParam(m_SplatUtilitiesCS, GaussianSplatRenderer.Props.SplatOpacityScale, m_GaussianSplatRenderer.m_OpacityScale);
             
@@ -206,15 +217,18 @@ namespace GaussianSplatting.Runtime
         public void RenderShadowFacesURP(CommandBuffer cmd, RenderTexture shadowCubemap)
         {
             m_ShadowCubemapValid = false;
-            if (!pointLightTransform || !m_GaussianSplatRenderer) return;
+            if (!pointLightTransform || !HasValidSplatRenderer) return;
             if (shadowCubemap == null)
             {
                 Debug.LogError("RenderShadowFacesURP: 큐브맵 RenderTexture가 준비되지 않았습니다.", this);
                 return;
             }
             
-            EnsureGpuResourcesForCompute(); 
-            if (m_LightViewDataBuffer == null || !m_LightViewDataBuffer.IsValid() || m_SharedLightDataBuffer == null || !m_SharedLightDataBuffer.IsValid())
+            m_SharedDataDirty |= HasSharedDataChanged();
+            EnsureGpuResourcesForCompute();
+            if (m_LightViewDataBuffer == null || !m_LightViewDataBuffer.IsValid() ||
+                m_SharedLightDataBuffer == null || !m_SharedLightDataBuffer.IsValid() ||
+                m_LightIndirectArgsBuffer == null || !m_LightIndirectArgsBuffer.IsValid())
             {
                 Debug.LogError("RenderShadowFacesURP: GPU 버퍼가 준비되지 않았습니다.", this);
                 return;
@@ -223,96 +237,78 @@ namespace GaussianSplatting.Runtime
             if (m_ShadowCasterMaterial == null)
                 return;
 
-            
-
-            DispatchSharedDataKernel(cmd); // 공유 데이터 계산 (1회)
-            
-            
-            m_GaussianSplatRenderer.SetAssetDataOnCS(cmd, GaussianSplatRenderer.KernelIndices.CalcLightViewData);
+            if (m_SharedDataDirty)
+                DispatchSharedDataKernel(cmd);
 
             float near = Mathf.Max(0.01f, lightNearPlane);
             float far = Mathf.Max(near + 0.01f, lightFarPlane);
-            Matrix4x4 lightProjectionMatrix = Matrix4x4.Perspective(90f, 1.0f, near, far);
-            lightProjectionMatrix = GL.GetGPUProjectionMatrix(lightProjectionMatrix, true);
+            Matrix4x4 lightProjectionMatrix = GL.GetGPUProjectionMatrix(Matrix4x4.Perspective(90f, 1.0f, near, far), true);
+            Matrix4x4 o2w = m_GaussianSplatRenderer.transform.localToWorldMatrix;
+            float objectMaxScale = Mathf.Max(o2w.GetColumn(0).magnitude, Mathf.Max(o2w.GetColumn(1).magnitude, o2w.GetColumn(2).magnitude));
+            var screenParams = new Vector4(shadowCubemapResolution, shadowCubemapResolution, 0, 0);
+            int splatCount = m_GaussianSplatRenderer.splatCount;
 
-            // 루프 외부에서 설정 가능한 컴퓨트 셰이더 파라미터 (CSCalcLightViewDataKernel용)
-            cmd.SetComputeBufferParam(m_SplatUtilitiesCS, k_CSCalcLightViewDataKernel, GaussianSplatRenderer.Props.SplatPos, m_GaussianSplatRenderer.GpuPosData);
-            cmd.SetComputeTextureParam(m_SplatUtilitiesCS, k_CSCalcLightViewDataKernel, GaussianSplatRenderer.Props.SplatColor, m_GaussianSplatRenderer.GpuColorTexture); // GpuColorTexture 접근자 필요
-            cmd.SetComputeMatrixParam(m_SplatUtilitiesCS, GaussianSplatRenderer.Props.MatrixObjectToWorld, m_GaussianSplatRenderer.transform.localToWorldMatrix);
-            
+            cmd.SetGlobalFloat(s_LightNearPlaneID_Main, near);
+            cmd.SetGlobalFloat(s_LightFarPlaneID_Main, far);
             cmd.SetComputeBufferParam(m_SplatUtilitiesCS, k_CSCalcLightViewDataKernel, s_SharedLightDataInputID, m_SharedLightDataBuffer);
             cmd.SetComputeBufferParam(m_SplatUtilitiesCS, k_CSCalcLightViewDataKernel, s_LightSplatViewDataOutputID, m_LightViewDataBuffer);
-            
-            cmd.SetComputeIntParam(
-                m_SplatUtilitiesCS,
-                GaussianSplatRenderer.Props.SplatBitsValid,
-                (m_GaussianSplatRenderer.GpuEditSelected != null && m_GaussianSplatRenderer.GpuEditSelected.IsValid()) &&
-                (m_GaussianSplatRenderer.GpuEditDeleted != null && m_GaussianSplatRenderer.GpuEditDeleted.IsValid())
-                    ? 1
-                    : 0);
-            uint format = (uint)m_GaussianSplatRenderer.asset.posFormat | ((uint)m_GaussianSplatRenderer.asset.scaleFormat << 8) | ((uint)m_GaussianSplatRenderer.asset.shFormat << 16);
-            cmd.SetComputeIntParam(m_SplatUtilitiesCS, GaussianSplatRenderer.Props.SplatFormat, (int)format);
-            cmd.SetComputeIntParam(m_SplatUtilitiesCS, GaussianSplatRenderer.Props.SplatCount, m_GaussianSplatRenderer.ActiveSplatCount);
-            cmd.SetComputeBufferParam(m_SplatUtilitiesCS, k_CSCalcLightViewDataKernel, GaussianSplatRenderer.Props.SplatChunks, m_GaussianSplatRenderer.GpuChunksBuffer);
-            cmd.SetComputeIntParam(m_SplatUtilitiesCS, GaussianSplatRenderer.Props.SplatChunkCount, m_GaussianSplatRenderer.m_GpuChunksValid ? m_GaussianSplatRenderer.GpuChunksBuffer.count : 0);
+            cmd.SetComputeBufferParam(m_SplatUtilitiesCS, k_CSCalcLightViewDataKernel, s_LightIndirectArgsID, m_LightIndirectArgsBuffer);
+            cmd.SetComputeIntParam(m_SplatUtilitiesCS, GaussianSplatRenderer.Props.SplatCount, splatCount);
+            cmd.SetComputeFloatParam(m_SplatUtilitiesCS, s_ShadowAlphaCutoffID, shadowAlphaCutoff);
+            cmd.SetComputeFloatParam(m_SplatUtilitiesCS, s_LightObjectMaxScaleID, objectMaxScale);
+            cmd.SetComputeMatrixParam(m_SplatUtilitiesCS, s_LightProjMatrixID, lightProjectionMatrix);
+            cmd.SetComputeVectorParam(m_SplatUtilitiesCS, s_LightScreenParamsID_Shadow, screenParams);
 
+            m_SplatUtilitiesCS.GetKernelThreadGroupSizes(k_CSCalcLightViewDataKernel, out uint gsX, out _, out _);
+            int threadGroups = (splatCount + (int)gsX - 1) / (int)gsX;
+            m_ShadowMpb ??= new MaterialPropertyBlock();
+            m_ShadowMpb.Clear();
+            m_ShadowMpb.SetVector(s_LightScreenParamsID_Shadow, screenParams);
+            m_ShadowMpb.SetBuffer(s_LightSplatViewDataOutputID, m_LightViewDataBuffer);
+            m_ShadowMpb.SetFloat(s_ShadowAlphaCutoffID, shadowAlphaCutoff);
 
             for (int i = 0; i < 6; ++i)
             {
                 cmd.BeginSample(s_ProfDrawFaceMarkers[i]);
-                CubemapFace face = (CubemapFace)i;
-                Matrix4x4 currentLightViewMatrix = GetLightViewMatrixForFace(face);
+                cmd.SetComputeBufferParam(m_SplatUtilitiesCS, k_CSResetLightIndirectArgsKernel, s_LightIndirectArgsID, m_LightIndirectArgsBuffer);
+                cmd.DispatchCompute(m_SplatUtilitiesCS, k_CSResetLightIndirectArgsKernel, 1, 1, 1);
 
-                cmd.SetComputeMatrixParam(m_SplatUtilitiesCS, s_LightViewMatrixID, currentLightViewMatrix);
-                cmd.SetComputeMatrixParam(m_SplatUtilitiesCS, s_LightModelViewMatrixID, currentLightViewMatrix * m_GaussianSplatRenderer.transform.localToWorldMatrix);
-                cmd.SetComputeMatrixParam(m_SplatUtilitiesCS, s_LightProjMatrixID, lightProjectionMatrix);
-                cmd.SetComputeVectorParam(m_SplatUtilitiesCS, s_LightScreenParamsID_Shadow, new Vector4(shadowCubemapResolution, shadowCubemapResolution, 0, 0));
-                
-                m_SplatUtilitiesCS.GetKernelThreadGroupSizes(k_CSCalcLightViewDataKernel, out uint gsX, out _, out _);
-                int threadGroups = (m_GaussianSplatRenderer.ActiveSplatCount + (int)gsX - 1) / (int)gsX;
+                CubemapFace face = (CubemapFace)i;
+                Matrix4x4 modelView = GetLightViewMatrixForFace(face) * o2w;
+                Matrix4x4 mvp = lightProjectionMatrix * modelView;
+                cmd.SetComputeMatrixParam(m_SplatUtilitiesCS, s_LightMVPMatrixID, mvp);
+                cmd.SetComputeMatrixParam(m_SplatUtilitiesCS, s_LightModelViewMatrixID, modelView);
                 cmd.DispatchCompute(m_SplatUtilitiesCS, k_CSCalcLightViewDataKernel, threadGroups, 1, 1);
 
                 cmd.SetRenderTarget(shadowCubemap, 0, face);
-                cmd.ClearRenderTarget(true, false, Color.clear, 1.0f); // 뎁스만 1.0으로 클리어
-
-                MaterialPropertyBlock mpb = new MaterialPropertyBlock();
-                mpb.Clear();
-                mpb.SetVector(s_LightScreenParamsID_Shadow, new Vector4(shadowCubemapResolution, shadowCubemapResolution, 0, 0));
-                mpb.SetBuffer(s_LightSplatViewDataOutputID, m_LightViewDataBuffer);
-                mpb.SetFloat(GaussianSplatRenderer.Props.SplatScale,      m_GaussianSplatRenderer.m_SplatScale);
-                mpb.SetFloat(GaussianSplatRenderer.Props.SplatOpacityScale,m_GaussianSplatRenderer.m_OpacityScale);
-                mpb.SetFloat(GaussianSplatRenderer.Props.SplatSize,       m_GaussianSplatRenderer.m_PointDisplaySize);
-                
-                // 인스펙터에서 설정한 알파 컷오프 값을 MPB에 설정
-                mpb.SetFloat(s_ShadowAlphaCutoffID, shadowAlphaCutoff);
-                
-                cmd.DrawProcedural(
-                    m_GaussianSplatRenderer.m_GpuIndexBuffer,
-                    m_GaussianSplatRenderer.transform.localToWorldMatrix, // 이건 진짜 무슨 상관인지 모르겠네
-                    m_ShadowCasterMaterial, 
-                    0, 
-                    MeshTopology.Triangles, 
-                    6,
-                    m_GaussianSplatRenderer.ActiveSplatCount,
-                    properties: mpb);
+                cmd.ClearRenderTarget(true, false, Color.clear, 1.0f);
+                cmd.DrawProceduralIndirect(m_GaussianSplatRenderer.m_GpuIndexBuffer, o2w, m_ShadowCasterMaterial, 0,
+                    MeshTopology.Triangles, m_LightIndirectArgsBuffer, 0, m_ShadowMpb);
                 cmd.EndSample(s_ProfDrawFaceMarkers[i]);
             }
 
-            if (!forceCubemapRenderForDebug)
-            {
-                m_shadowsDirty = false;
-            }
+            m_SharedDataDirty = false;
+            m_LightDirty = false;
             m_ShadowCubemapValid = true;
+            m_IdleFramesSinceBake = 0;
+            m_LastShadowFrame = Time.renderedFrameCount;
             UpdatePreviousSettings();
         }
-        
+
+        internal void TickStaticBufferRelease()
+        {
+            if (!releaseTransientBuffersWhenStatic || forceCubemapRenderForDebug || !HasValidShadowCubemap ||
+                m_IdleFramesSinceBake >= kIdleFramesBeforeRelease || m_LastShadowFrame == Time.renderedFrameCount)
+                return;
+
+            m_LastShadowFrame = Time.renderedFrameCount;
+            if (++m_IdleFramesSinceBake >= kIdleFramesBeforeRelease)
+                CleanupTransientBuffers();
+        }
+
         public void SetGlobalShadowParameters(CommandBuffer cmd)
         {
-            if (!pointLightTransform)
-            {
-                cmd.DisableShaderKeyword("_GS_POINT_SHADOW");
-                return;
-            }
+            if (!pointLightTransform) return;
             float near = Mathf.Max(0.01f, lightNearPlane);
             float far = Mathf.Max(near + 0.01f, lightFarPlane);
 
@@ -345,7 +341,6 @@ namespace GaussianSplatting.Runtime
             }
 
             cmd.SetGlobalVector(s_LightZBufferParamsID_Main, zBufferParams);
-            cmd.EnableShaderKeyword("_GS_POINT_SHADOW");
         }
         
         int ComputeCutoutsHash()
@@ -366,16 +361,15 @@ namespace GaussianSplatting.Runtime
             return hash.ToHashCode();
         }
 
-        private bool HasSettingsChanged()
+        private bool HasSharedDataChanged()
         {
             var r = m_GaussianSplatRenderer;
-            if (!r || !r.asset || !pointLightTransform) return true;
-            return m_PreviousLightPosition != pointLightTransform.position ||
-                   m_PreviousResolution != shadowCubemapResolution ||
-                   m_PreviousNear != lightNearPlane ||
-                   m_PreviousFar != lightFarPlane ||
-                   m_PreviousAlpha != shadowAlphaCutoff ||
-                   m_PreviousObjectMatrix != r.transform.localToWorldMatrix ||
+            if (!r || !r.asset) return true;
+
+            // Deliberately released buffers are recreated when a later bake needs them.
+            bool sharedBufferMissing = m_IdleFramesSinceBake < kIdleFramesBeforeRelease &&
+                (m_SharedLightDataBuffer == null || !m_SharedLightDataBuffer.IsValid() || m_SharedLightDataBuffer.count != r.splatCount);
+            return sharedBufferMissing ||
                    m_PreviousSplatScale != r.m_SplatScale ||
                    m_PreviousOpacityScale != r.m_OpacityScale ||
                    m_PreviousAssetHash != r.asset.dataHash ||
@@ -384,7 +378,20 @@ namespace GaussianSplatting.Runtime
                    m_PreviousCut != r.editCutSplats ||
                    m_PreviousModified != r.editModified ||
                    m_PreviousSelectedBounds != r.editSelectedBounds ||
-                   m_PreviousCutoutsHash != ComputeCutoutsHash();
+                   m_PreviousCutoutsHash != ComputeCutoutsHash() ||
+                   (r.m_Cutouts != null && r.m_Cutouts.Length > 0 && m_PreviousObjectMatrix != r.transform.localToWorldMatrix);
+        }
+
+        private bool HasLightViewChanged()
+        {
+            return HasSharedDataChanged() ||
+                   m_PreviousLightPosition != pointLightTransform.position ||
+                   m_PreviousObjectMatrix != m_GaussianSplatRenderer.transform.localToWorldMatrix ||
+                   m_PreviousResolution != shadowCubemapResolution ||
+                   m_PreviousNear != lightNearPlane ||
+                   m_PreviousFar != lightFarPlane ||
+                   m_PreviousAlpha != shadowAlphaCutoff ||
+                   m_ShadowCasterMaterial == null || m_ShadowCasterMaterial.shader != shadowCasterShader;
         }
 
         private void UpdatePreviousSettings()
@@ -433,7 +440,7 @@ namespace GaussianSplatting.Runtime
         private void EnsureGpuResourcesForCompute()
         {
             if (!m_GaussianSplatRenderer || !m_GaussianSplatRenderer.HasValidAsset) return;
-            int splatCount = m_GaussianSplatRenderer.ActiveSplatCount; // ActiveSplatCount 사용
+            int splatCount = m_GaussianSplatRenderer.splatCount;
             if (splatCount == 0) return;
 
             if (m_LightViewDataBuffer == null || !m_LightViewDataBuffer.IsValid() || m_LightViewDataBuffer.count != splatCount)
@@ -446,8 +453,15 @@ namespace GaussianSplatting.Runtime
             if (m_SharedLightDataBuffer == null || !m_SharedLightDataBuffer.IsValid() || m_SharedLightDataBuffer.count != splatCount)
             {
                 CleanupSharedLightBuffer();
-                // struct SharedLightData { float3 splatLocalPos; float3 centerWorldPos; float3 cov3d0; float3 cov3d1; float opacity; } = 52 bytes
                 m_SharedLightDataBuffer = new GraphicsBuffer(GraphicsBuffer.Target.Structured, splatCount, kSharedLightDataStride) { name = "SharedLightDataBuffer_GSSR" };
+                m_SharedDataDirty = true;
+            }
+
+            if (m_LightIndirectArgsBuffer == null || !m_LightIndirectArgsBuffer.IsValid())
+            {
+                m_LightIndirectArgsBuffer?.Dispose();
+                m_LightIndirectArgsBuffer = new GraphicsBuffer(GraphicsBuffer.Target.IndirectArguments | GraphicsBuffer.Target.Structured, 5, sizeof(uint))
+                    { name = "LightIndirectArgs_GSSR" };
             }
         }
         
@@ -519,8 +533,7 @@ namespace GaussianSplatting.Runtime
         private void CleanupResources()
         {
             CleanupShadowCubemap();
-            CleanupLightViewBuffer();
-            CleanupSharedLightBuffer();
+            CleanupTransientBuffers();
 
             if (m_ShadowCasterMaterial != null)
             {
@@ -574,6 +587,16 @@ namespace GaussianSplatting.Runtime
             return m_ShadowCubemapRT;
         }
         internal bool HasValidShadowCubemap => m_ShadowCubemapValid && m_ShadowCubemapRT != null && m_ShadowCubemapRT.IsCreated();
+
+        private void CleanupTransientBuffers()
+        {
+            m_ShadowMpb?.Clear();
+            CleanupLightViewBuffer();
+            CleanupSharedLightBuffer();
+            m_LightIndirectArgsBuffer?.Dispose();
+            m_LightIndirectArgsBuffer = null;
+            m_SharedDataDirty = true;
+        }
 
         private void CleanupLightViewBuffer()
         {

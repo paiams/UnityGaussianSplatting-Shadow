@@ -25,10 +25,40 @@ namespace GaussianSplatting.Runtime
         public static GaussianSplatRenderSystem instance => ms_Instance ??= new GaussianSplatRenderSystem();
         static GaussianSplatRenderSystem ms_Instance;
 
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        static void ResetStaticState()
+        {
+            var previous = ms_Instance;
+            if (previous == null)
+                return;
+
+            previous.CleanupCameraCommands();
+            previous.DestroyDummyShadowCubemap();
+            ms_Instance = null;
+
+            // ExecuteAlways components can stay enabled when scene reload is disabled.
+            foreach (var splat in previous.m_Splats.Keys)
+            {
+                if (splat != null && splat.isActiveAndEnabled)
+                    instance.RegisterSplat(splat);
+            }
+            foreach (var shadow in previous.m_ShadowRenderers)
+            {
+                if (shadow != null && shadow.isActiveAndEnabled)
+                {
+                    shadow.MarkShadowsDirty();
+                    instance.RegisterShadowRenderer(shadow);
+                }
+            }
+        }
+
         readonly Dictionary<GaussianSplatRenderer, MaterialPropertyBlock> m_Splats = new();
         readonly HashSet<Camera> m_CameraCommandBuffersDone = new();
         readonly List<(GaussianSplatRenderer, MaterialPropertyBlock)> m_ActiveSplats = new();
 
+        readonly List<GaussianSplatShadowRenderer> m_ShadowRenderers = new();
+        RenderTexture m_ActiveShadowCubemap;
+        Cubemap m_DummyShadowCubemap;
         CommandBuffer m_CommandBuffer;
 
         public void RegisterSplat(GaussianSplatRenderer r)
@@ -44,29 +74,93 @@ namespace GaussianSplatting.Runtime
 
         public void UnregisterSplat(GaussianSplatRenderer r)
         {
-            if (!m_Splats.ContainsKey(r))
-                return;
-            m_Splats.Remove(r);
-            if (m_Splats.Count == 0)
+            if (m_Splats.Remove(r) && m_Splats.Count == 0)
             {
-                if (m_CameraCommandBuffersDone != null)
-                {
-                    if (m_CommandBuffer != null)
-                    {
-                        foreach (var cam in m_CameraCommandBuffersDone)
-                        {
-                            if (cam)
-                                cam.RemoveCommandBuffer(CameraEvent.BeforeForwardAlpha, m_CommandBuffer);
-                        }
-                    }
-                    m_CameraCommandBuffersDone.Clear();
-                }
-
-                m_ActiveSplats.Clear();
-                m_CommandBuffer?.Dispose();
-                m_CommandBuffer = null;
-                Camera.onPreCull -= OnPreCullCamera;
+                CleanupCameraCommands();
+                if (m_ShadowRenderers.Count == 0)
+                    DestroyDummyShadowCubemap();
             }
+        }
+
+        void CleanupCameraCommands()
+        {
+            if (m_CommandBuffer != null)
+            {
+                foreach (var cam in m_CameraCommandBuffersDone)
+                {
+                    if (cam)
+                        cam.RemoveCommandBuffer(CameraEvent.BeforeForwardAlpha, m_CommandBuffer);
+                }
+            }
+            m_CameraCommandBuffersDone.Clear();
+            m_ActiveSplats.Clear();
+            m_CommandBuffer?.Dispose();
+            m_CommandBuffer = null;
+            Camera.onPreCull -= OnPreCullCamera;
+        }
+
+        public void RegisterShadowRenderer(GaussianSplatShadowRenderer sr)
+        {
+            if (!m_ShadowRenderers.Contains(sr))
+                m_ShadowRenderers.Add(sr);
+        }
+
+        public void UnregisterShadowRenderer(GaussianSplatShadowRenderer sr)
+        {
+            if (m_ShadowRenderers.Remove(sr) && m_ShadowRenderers.Count == 0)
+            {
+                m_ActiveShadowCubemap = null;
+                if (m_Splats.Count == 0)
+                    DestroyDummyShadowCubemap();
+            }
+        }
+
+        public GaussianSplatShadowRenderer GetActiveShadowRenderer()
+        {
+            foreach (var sr in m_ShadowRenderers)
+            {
+                if (sr != null && sr.isActiveAndEnabled && sr.HasValidSplatRenderer &&
+                    sr.pointLightTransform != null && sr.shadowCasterShader != null)
+                    return sr;
+            }
+            return null;
+        }
+
+        public void SetActiveShadowCubemap(RenderTexture cubemap)
+        {
+            m_ActiveShadowCubemap = cubemap;
+        }
+
+        internal Texture GetActiveShadowCubemapForCompute(out bool enabled)
+        {
+            enabled = m_ActiveShadowCubemap != null && m_ActiveShadowCubemap.IsCreated();
+            if (enabled)
+                return m_ActiveShadowCubemap;
+
+            if (m_DummyShadowCubemap == null)
+            {
+                m_DummyShadowCubemap = new Cubemap(1, TextureFormat.RGBA32, false)
+                {
+                    name = "GS_DummyShadowCubemap",
+                    hideFlags = HideFlags.HideAndDontSave,
+                    filterMode = FilterMode.Point
+                };
+                for (int face = 0; face < 6; ++face)
+                    m_DummyShadowCubemap.SetPixel((CubemapFace)face, 0, 0, Color.white);
+                m_DummyShadowCubemap.Apply(false, true);
+            }
+            return m_DummyShadowCubemap;
+        }
+
+        void DestroyDummyShadowCubemap()
+        {
+            if (m_DummyShadowCubemap == null)
+                return;
+            if (Application.isPlaying)
+                UnityEngine.Object.Destroy(m_DummyShadowCubemap);
+            else
+                UnityEngine.Object.DestroyImmediate(m_DummyShadowCubemap);
+            m_DummyShadowCubemap = null;
         }
 
         // ReSharper disable once MemberCanBePrivate.Global - used by HDRP/URP features that are not always compiled
@@ -315,6 +409,8 @@ namespace GaussianSplatting.Runtime
             public static readonly int DstBuffer = Shader.PropertyToID("_DstBuffer");
             public static readonly int BufferSize = Shader.PropertyToID("_BufferSize");
             public static readonly int MatrixMV = Shader.PropertyToID("_MatrixMV");
+            public static readonly int ShadowCubemap = Shader.PropertyToID("_ShadowCubemap");
+            public static readonly int ShadowEnabled = Shader.PropertyToID("_ShadowEnabled");
             public static readonly int MatrixObjectToWorld = Shader.PropertyToID("_MatrixObjectToWorld");
             public static readonly int MatrixWorldToObject = Shader.PropertyToID("_MatrixWorldToObject");
             public static readonly int VecScreenParams = Shader.PropertyToID("_VecScreenParams");
@@ -366,6 +462,7 @@ namespace GaussianSplatting.Runtime
             CopySplats,
             CalcSharedLightData,
             CalcLightViewData,
+            ResetLightIndirectArgs,
         }
 
         public bool HasValidAsset =>
@@ -378,7 +475,7 @@ namespace GaussianSplatting.Runtime
             m_Asset.colorData != null;
         public bool HasValidRenderSetup => m_GpuPosData != null && m_GpuOtherData != null && m_GpuChunks != null;
 
-        const int kGpuViewDataSize = 52;
+        const int kGpuViewDataSize = 40;
 
         void CreateResourcesForAsset()
         {
@@ -603,6 +700,9 @@ namespace GaussianSplatting.Runtime
 
             // calculate view dependent data for each splat
             SetAssetDataOnCS(cmb, KernelIndices.CalcViewData);
+            Texture shadowCube = GaussianSplatRenderSystem.instance.GetActiveShadowCubemapForCompute(out bool shadowEnabled);
+            cmb.SetComputeTextureParam(m_CSSplatUtilities, (int)KernelIndices.CalcViewData, Props.ShadowCubemap, shadowCube);
+            cmb.SetComputeIntParam(m_CSSplatUtilities, Props.ShadowEnabled, shadowEnabled ? 1 : 0);
 
             cmb.SetComputeMatrixParam(m_CSSplatUtilities, Props.MatrixMV, matView * matO2W);
             cmb.SetComputeMatrixParam(m_CSSplatUtilities, Props.MatrixObjectToWorld, matO2W);
