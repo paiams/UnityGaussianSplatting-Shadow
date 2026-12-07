@@ -201,7 +201,7 @@ namespace GaussianSplatting.Runtime
             cmd.EndSample(s_ProfCalcSharedData);
         }
 
-        // URP Feature가 호출: 6개의 2D TextureHandle에 렌더링 명령 기록
+        // URP Feature가 호출: 큐브맵 6개 면에 깊이 렌더링 명령 기록
         public void RenderShadowFacesURP(CommandBuffer cmd, RenderTexture shadowCubemap)
         {
             m_ShadowCubemapValid = false;
@@ -219,6 +219,8 @@ namespace GaussianSplatting.Runtime
                 return;
             }
             EnsureShadowCasterMaterial(); // 머티리얼 확인
+            if (m_ShadowCasterMaterial == null)
+                return;
 
             
 
@@ -227,7 +229,9 @@ namespace GaussianSplatting.Runtime
             
             m_GaussianSplatRenderer.SetAssetDataOnCS(cmd, GaussianSplatRenderer.KernelIndices.CalcLightViewData);
 
-            Matrix4x4 lightProjectionMatrix = Matrix4x4.Perspective(90f, 1.0f, lightNearPlane, lightFarPlane);
+            float near = Mathf.Max(0.01f, lightNearPlane);
+            float far = Mathf.Max(near + 0.01f, lightFarPlane);
+            Matrix4x4 lightProjectionMatrix = Matrix4x4.Perspective(90f, 1.0f, near, far);
             lightProjectionMatrix = GL.GetGPUProjectionMatrix(lightProjectionMatrix, true);
 
             // 루프 외부에서 설정 가능한 컴퓨트 셰이더 파라미터 (CSCalcLightViewDataKernel용)
@@ -432,14 +436,14 @@ namespace GaussianSplatting.Runtime
             if (m_LightViewDataBuffer == null || !m_LightViewDataBuffer.IsValid() || m_LightViewDataBuffer.count != splatCount)
             {
                 CleanupLightViewBuffer();
-                // sizeof(float)*4 (posCS) + sizeof(float)*2 (axis1) + sizeof(float)*2 (axis2) + sizeof(half) (opacity) + padding
+                // struct LightViewData { float4 centerClipPos; float2 axis1; float2 axis2; float opacity; } = 36 bytes
                 m_LightViewDataBuffer = new GraphicsBuffer(GraphicsBuffer.Target.Structured, splatCount, kLightViewDataStride) { name = "LightViewDataBuffer_GSSR" };
             }
 
             if (m_SharedLightDataBuffer == null || !m_SharedLightDataBuffer.IsValid() || m_SharedLightDataBuffer.count != splatCount)
             {
                 CleanupSharedLightBuffer();
-                // struct SharedLightData { float3 pos; float3 cov3d0; float3 cov3d1; half opacity; };
+                // struct SharedLightData { float3 splatLocalPos; float3 centerWorldPos; float3 cov3d0; float3 cov3d1; float opacity; } = 52 bytes
                 m_SharedLightDataBuffer = new GraphicsBuffer(GraphicsBuffer.Target.Structured, splatCount, kSharedLightDataStride) { name = "SharedLightDataBuffer_GSSR" };
             }
         }

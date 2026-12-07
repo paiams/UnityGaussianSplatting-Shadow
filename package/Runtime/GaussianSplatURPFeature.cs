@@ -67,7 +67,7 @@ namespace GaussianSplatting.Runtime
                         var cmd = CommandBufferHelpers.GetNativeCommandBuffer(context.cmd);
                         using var _ = new ProfilingScope(cmd, s_ShadowProfilingSampler);
                         var cubemap = data.ShadowRenderer.GetOrCreateShadowCubemap();
-                        if (cubemap != null && data.NeedsRender)
+                        if (cubemap != null && (data.NeedsRender || !data.ShadowRenderer.HasValidShadowCubemap))
                         {
                             data.ShadowRenderer.RenderShadowFacesURP(cmd, cubemap);
                         }

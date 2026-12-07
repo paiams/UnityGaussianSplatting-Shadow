@@ -771,12 +771,19 @@ void CSCalcSharedLightData(uint3 id : SV_DispatchThreadID)
     if (idx >= _SplatCount)
         return;
 
-    bool deleted = false;
     if (_SplatBitsValid)
-        deleted = (_SplatDeletedBits.Load((idx / 32) * 4) & (1u << (idx & 31))) != 0;
+    {
+        uint wordIdx = idx / 32;
+        uint bitIdx = idx & 31;
+        if ((_SplatDeletedBits.Load(wordIdx * 4) & (1u << bitIdx)) != 0)
+        {
+            _SharedLightDataOutput[idx] = (SharedLightData)0;
+            return;
+        }
+    }
 
     SplatData splat = LoadSplatDataForShadows(idx);
-    if (deleted || IsSplatCut(splat.pos))
+    if (IsSplatCut(splat.pos))
     {
         _SharedLightDataOutput[idx] = (SharedLightData)0;
         return;
