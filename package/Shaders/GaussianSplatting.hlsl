@@ -722,7 +722,7 @@ struct LightViewData
     float4 centerClipPos;       // 스플랫 중심의 광원 클립 공간 좌표 (x,y,z,w)
     float2 axis1;       // 광원 시점에서 투영된 2D 타원의 주축1 (scaled)
     float2 axis2;       // 광원 시점에서 투영된 2D 타원의 부축2 (scaled)
-    half   opacity;     // 스플랫의 최종 불투명도 (원본 * 전역 스케일)
+    float opacity;     // 스플랫의 최종 불투명도 (원본 * 전역 스케일)
     // 필요시 추가 데이터 (예: view space depth 등)
 };
 
@@ -732,7 +732,7 @@ struct SharedLightData
     float3 centerWorldPos;
     float3 cov3d0;
     float3 cov3d1;
-    half opacity;
+    float opacity;
 };
 
 #endif // GAUSSIAN_SPLATTING_HLSL
