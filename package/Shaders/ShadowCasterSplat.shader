@@ -39,7 +39,8 @@ v2f_shadow_caster vert_shadow_caster(uint vtxID : SV_VertexID, uint instID : SV_
     v2f_shadow_caster o = (v2f_shadow_caster)0;
     LightViewData lightView = _LightSplatViewDataOutput[instID];
     float4 centerClipPos = lightView.centerClipPos;
-    bool culled = centerClipPos.w <= 0 || lightView.opacity <= 0;
+    float cutoff = max(_ShadowAlphaCutoff, 1.0f / 255.0f);
+    bool culled = centerClipPos.w <= 0 || lightView.opacity < cutoff;
     if (culled)
     {
         o.vertex = asfloat(0x7fc00000);
@@ -48,9 +49,9 @@ v2f_shadow_caster vert_shadow_caster(uint vtxID : SV_VertexID, uint instID : SV_
     {
         o.splatOpacity = lightView.opacity;
 
+        float quadRadius = min(2.0f, sqrt(max(0.0f, log(max(lightView.opacity / cutoff, 1.0f)))) + 0.01f);
         uint idx = vtxID;
-        float2 quadPos = float2(idx&1, (idx>>1)&1) * 2.0 - 1.0;
-        quadPos *= 2;
+        float2 quadPos = (float2(idx&1, (idx>>1)&1) * 2.0 - 1.0) * quadRadius;
 
         o.pos = quadPos;
         

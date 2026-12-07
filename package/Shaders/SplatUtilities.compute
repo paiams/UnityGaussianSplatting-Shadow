@@ -18,6 +18,7 @@
 #pragma kernel CSCopySplats
 #pragma kernel CSCalcSharedLightData
 #pragma kernel CSCalcLightViewData
+#pragma kernel CSResetLightIndirectArgs
 
 // DeviceRadixSort
 #pragma multi_compile __ KEY_UINT KEY_INT KEY_FLOAT
@@ -187,6 +188,33 @@ bool IsSplatCut(float3 pos)
     return finalCut;
 }
 
+TextureCube _ShadowCubemap;
+SamplerState sampler_point_clamp;
+uint _ShadowEnabled;
+float3 _PointLightPosition;
+float _ShadowBias;
+float _LightFarPlaneGS;
+float _LightNearPlaneGS;
+float4 _LightZBufferParams;
+float _LightBrightness;
+float _ShadowBrightness;
+
+bool SamplePointShadowCompute(float3 worldPos)
+{
+    float3 lightVec = worldPos - _PointLightPosition;
+    float3 absLightVec = abs(lightVec);
+    float currentLinearDepth = max(absLightVec.x, max(absLightVec.y, absLightVec.z));
+    if (currentLinearDepth < _LightNearPlaneGS || currentLinearDepth > _LightFarPlaneGS)
+        return true;
+
+    float shadowMapNonLinearDepth = _ShadowCubemap.SampleLevel(sampler_point_clamp, lightVec, 0).r;
+    float shadowMapLinearDepth = rcp(_LightZBufferParams.z * shadowMapNonLinearDepth + _LightZBufferParams.w);
+    if (shadowMapLinearDepth >= _LightFarPlaneGS - 1e-3)
+        return true;
+
+    return currentLinearDepth <= shadowMapLinearDepth + _ShadowBias;
+}
+
 [numthreads(GROUP_SIZE,1,1)]
 void CSCalcViewData (uint3 id : SV_DispatchThreadID)
 {
@@ -221,7 +249,6 @@ void CSCalcViewData (uint3 id : SV_DispatchThreadID)
     }
 
     view.centerClipPos = centerClipPos;
-    view.centerWorldPos = centerWorldPos;
     bool behindCam = centerClipPos.w <= 0;
     if (!behindCam)
     {
@@ -248,6 +275,12 @@ void CSCalcViewData (uint3 id : SV_DispatchThreadID)
 
         half4 col;
         col.rgb = ShadeSH(splat.sh, objViewDir, _SHOrder, _SHOnly != 0);
+        if (_ShadowEnabled != 0)
+        {
+            half visibility = SamplePointShadowCompute(centerWorldPos) ? 1.0h : 0.0h;
+            half lightIntensity = lerp(_ShadowBrightness, _LightBrightness, visibility);
+            col.rgb *= lightIntensity;
+        }
         col.a = min(splat.opacity * opacityScale, 65000);
         view.color.x = (f32tof16(col.r) << 16) | f32tof16(col.g);
         view.color.y = (f32tof16(col.b) << 16) | f32tof16(col.a);
@@ -792,8 +825,6 @@ void CSCalcSharedLightData(uint3 id : SV_DispatchThreadID)
     SharedLightData sharedLightData = (SharedLightData)0;
 
     sharedLightData.splatLocalPos = splat.pos;
-    // 2. 월드 좌표 계산 (CSCalcViewData와 동일)
-    sharedLightData.centerWorldPos = mul(_MatrixObjectToWorld, float4(splat.pos, 1)).xyz;
     float splatScale = _SplatScale;
 
     // CSCalcViewData의 검증된 스케일 계산 방식 사용
@@ -815,81 +846,75 @@ void CSCalcSharedLightData(uint3 id : SV_DispatchThreadID)
     _SharedLightDataOutput[idx] = sharedLightData;
 }
 
-
-// ==============
-
-// --- 광원 뷰 데이터 계산을 위한 유니폼 변수 ---
-float4x4 _LightViewMatrix;
+float4x4 _LightMVPMatrix;
 float4x4 _LightModelViewMatrix;
 float4x4 _LightProjMatrix;
 float4 _LightScreenParams;
+float _ShadowAlphaCutoff;
+float _LightObjectMaxScale;
 
 RWStructuredBuffer<LightViewData> _LightSplatViewDataOutput;
+RWStructuredBuffer<uint> _LightIndirectArgs;
 
 [numthreads(GROUP_SIZE,1,1)]
-void CSCalcLightViewData (uint3 id : SV_DispatchThreadID)
+void CSCalcLightViewData(uint3 id : SV_DispatchThreadID)
 {
     uint idx = id.x;
-    if (idx >= _SplatCount)
-        return;
-
-    // 1. 원본 스플랫 데이터 로드 (CSCalcViewData와 동일)
-    SharedLightData sharedLightData = _SharedLightDataInput[idx];
-    if (sharedLightData.opacity <= 0.0f)
-    {
-        _LightSplatViewDataOutput[idx] = (LightViewData)0;
-        return;
-    }
-
+    bool visible = false;
     LightViewData lightView = (LightViewData)0;
-    
-    // // 2. 월드 좌표 계산 (CSCalcViewData와 동일) >> SharedLightData에서 계산하도록 이동
-    // float3 centerWorldPos = mul(_MatrixObjectToWorld, float4(sharedData.pos, 1.0f)).xyz;
 
-    // 4. 클립 공간 좌표 계산 (광원 행렬 사용)
-    float4x4 lightViewProjMatrix = mul(_LightProjMatrix, _LightViewMatrix);
-    float4 centerLightClipPos = mul(lightViewProjMatrix, float4(sharedLightData.centerWorldPos, 1.0f));
-    
-    // float4x4 lightMVPMatrix = mul(_LightProjMatrix, _LightModelViewMatrix);
-    // float4 centerLightClipPos = mul(lightMVPMatrix, float4(sharedLightData.splatLocalPos, 1.0f));
-
-    lightView.centerClipPos = centerLightClipPos;
-
-    // 5. 후방 컬링 (CSCalcViewData와 동일한 방식)
-    bool behindCam = centerLightClipPos.w <= 0.0001f;
-    if (!behindCam)
+    if (idx < _SplatCount)
     {
-        // SharedLightData에서 계산하도록 이동
-        /*
-        // CSCalcViewData (카메라용)의 검증된 방식을 그대로 적용
-        // 6.1. 원본 스케일로 3D 공분산 먼저 계산
-        float3x3 splatRotScaleMat = CalcMatrixFromRotationScale(splat.rot, splat.scale);
-        
-        float3 cov3d0, cov3d1;
-        CalcCovariance3D(splatRotScaleMat, cov3d0, cov3d1);
-        
-        // 6.2. 계산된 공분산 행렬에 스케일의 '제곱'을 곱함
-        float splatScale2 = _SplatScale * _SplatScale;
-        cov3d0 *= splatScale2;
-        cov3d1 *= splatScale2;
-        
-        // 7. 2D 공분산 투영 (광원 행렬 및 파라미터 사용)
-        float3 cov2d_elements = CalcCovariance2D(splat.pos, cov3d0, cov3d1, _LightViewMatrix, _LightProjMatrix, _LightScreenParams.xyxy);
-        */
-        
-        // 미리 계산된 3D 공분산을 사용하여 2D 투영
-        float3 cov2d_elements = CalcCovariance2D(sharedLightData.splatLocalPos, sharedLightData.cov3d0, sharedLightData.cov3d1,
-            _LightModelViewMatrix,
-            _LightProjMatrix,
-            _LightScreenParams);
-        // 8. 2D 타원 축 분해
-        DecomposeCovariance(cov2d_elements, lightView.axis1, lightView.axis2);
+        SharedLightData sharedLightData = _SharedLightDataInput[idx];
+        float opacity = sharedLightData.opacity;
+        float cutoff = max(_ShadowAlphaCutoff, 1.0f / 255.0f);
+        if (opacity > 0.0f && opacity >= cutoff)
+        {
+            float4 centerLightClipPos = mul(_LightMVPMatrix, float4(sharedLightData.splatLocalPos, 1.0f));
+            float w = centerLightClipPos.w;
+            if (w > 0.0001f && w >= _LightNearPlaneGS && w <= _LightFarPlaneGS)
+            {
+                // Bound the splat extent before projecting its covariance.
+                float traceV = max(0.0f, sharedLightData.cov3d0.x + sharedLightData.cov3d1.x + sharedLightData.cov3d1.z);
+                float margin = 3.0f * _LightObjectMaxScale * sqrt(traceV) + (8.0f * w / max(_LightScreenParams.x, 1.0f));
+                if (abs(centerLightClipPos.x) <= w + margin && abs(centerLightClipPos.y) <= w + margin)
+                {
+                    float3 cov2d = CalcCovariance2D(sharedLightData.splatLocalPos, sharedLightData.cov3d0, sharedLightData.cov3d1,
+                        _LightModelViewMatrix, _LightProjMatrix, _LightScreenParams);
+                    DecomposeCovariance(cov2d, lightView.axis1, lightView.axis2);
 
-        // 9. 불투명도 계산
-        // lightView.opacity = min(splat.opacity * _SplatOpacityScale, 65000.0h);
-        lightView.opacity = sharedLightData.opacity; // 재사용
+                    float quadRadius = min(2.0f, sqrt(max(0.0f, log(max(opacity / cutoff, 1.0f)))) + 0.01f);
+                    float2 extentNdc = (abs(lightView.axis1) + abs(lightView.axis2)) * quadRadius * 2.0f / _LightScreenParams.xy;
+                    float2 centerNdc = centerLightClipPos.xy / w;
+                    if (all(abs(centerNdc) <= 1.0f + extentNdc))
+                    {
+                        lightView.centerClipPos = centerLightClipPos;
+                        lightView.opacity = opacity;
+                        visible = true;
+                    }
+                }
+            }
+        }
     }
 
-    // 10. 최종 결과 저장
-    _LightSplatViewDataOutput[idx] = lightView;
+    uint laneOffset = WavePrefixCountBits(visible);
+    uint waveCount = WaveActiveCountBits(visible);
+    bool firstLane = WaveIsFirstLane();
+    uint waveBase = 0;
+    if (waveCount > 0 && firstLane)
+        InterlockedAdd(_LightIndirectArgs[1], waveCount, waveBase);
+    waveBase = WaveReadLaneFirst(waveBase);
+
+    if (visible)
+        _LightSplatViewDataOutput[waveBase + laneOffset] = lightView;
+}
+
+[numthreads(1,1,1)]
+void CSResetLightIndirectArgs(uint3 id : SV_DispatchThreadID)
+{
+    _LightIndirectArgs[0] = 6; // indices per quad
+    _LightIndirectArgs[1] = 0; // visible instance count
+    _LightIndirectArgs[2] = 0;
+    _LightIndirectArgs[3] = 0;
+    _LightIndirectArgs[4] = 0;
 }

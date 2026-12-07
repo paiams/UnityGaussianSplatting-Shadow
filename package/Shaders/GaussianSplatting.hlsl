@@ -696,7 +696,6 @@ struct SplatViewData
     float4 centerClipPos;
     float2 axis1, axis2;
     uint2 color; // 4xFP16
-    float3 centerWorldPos; // <<< 추가: 스플랫 중심의 월드 좌표
 };
 
 // If we are rendering into backbuffer directly (e.g. HDR off, no postprocessing),
@@ -729,7 +728,6 @@ struct LightViewData
 struct SharedLightData
 {
     float3 splatLocalPos;
-    float3 centerWorldPos;
     float3 cov3d0;
     float3 cov3d1;
     float opacity;
