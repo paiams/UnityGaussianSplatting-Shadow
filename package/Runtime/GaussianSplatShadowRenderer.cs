@@ -60,6 +60,7 @@ namespace GaussianSplatting.Runtime
         private uint m_PreviousDeleted;
         private uint m_PreviousCut;
         private bool m_PreviousModified;
+        private Bounds m_PreviousSelectedBounds;
         private int m_PreviousCutoutsHash;
 
         // Shader Property IDs
@@ -382,6 +383,7 @@ namespace GaussianSplatting.Runtime
                    m_PreviousDeleted != r.editDeletedSplats ||
                    m_PreviousCut != r.editCutSplats ||
                    m_PreviousModified != r.editModified ||
+                   m_PreviousSelectedBounds != r.editSelectedBounds ||
                    m_PreviousCutoutsHash != ComputeCutoutsHash();
         }
 
@@ -402,6 +404,7 @@ namespace GaussianSplatting.Runtime
             m_PreviousDeleted = r.editDeletedSplats;
             m_PreviousCut = r.editCutSplats;
             m_PreviousModified = r.editModified;
+            m_PreviousSelectedBounds = r.editSelectedBounds;
             m_PreviousCutoutsHash = ComputeCutoutsHash();
         }
 
