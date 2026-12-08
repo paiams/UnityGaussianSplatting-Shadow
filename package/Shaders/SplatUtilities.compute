@@ -252,13 +252,17 @@ float SamplePointShadowTap(float3 sampleVec, float effectiveBias)
 float3 FastSRGBToLinear(float3 c)
 {
     c = max(c, 0.0f);
-    return c <= 0.04045f ? c / 12.92f : pow((c + 0.055f) / 1.055f, 2.4f);
+    float3 lo = c / 12.92f;
+    float3 hi = pow((c + 0.055f) / 1.055f, 2.4f);
+    return lerp(hi, lo, step(c, 0.04045f));
 }
 
 float3 FastLinearToSRGB(float3 c)
 {
     c = max(c, 0.0f);
-    return c <= 0.0031308f ? c * 12.92f : 1.055f * pow(c, 1.0f / 2.4f) - 0.055f;
+    float3 lo = c * 12.92f;
+    float3 hi = 1.055f * pow(c, 1.0f / 2.4f) - 0.055f;
+    return lerp(hi, lo, step(c, 0.0031308f));
 }
 
 float SamplePointShadowCompute(float3 worldPos)
@@ -402,6 +406,7 @@ void CSCalcViewData (uint3 id : SV_DispatchThreadID)
                 col.rgb *= (half3)lightFactor;
             }
         }
+        col.rgb = min(col.rgb, 65000.0h);
         col.a = min(splat.opacity * opacityScale, 65000);
         view.color.x = (f32tof16(col.r) << 16) | f32tof16(col.g);
         view.color.y = (f32tof16(col.b) << 16) | f32tof16(col.a);

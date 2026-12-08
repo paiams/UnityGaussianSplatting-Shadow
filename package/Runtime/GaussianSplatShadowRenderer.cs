@@ -82,7 +82,9 @@ namespace GaussianSplatting.Runtime
             m_GaussianSplatRenderer.isActiveAndEnabled && m_GaussianSplatRenderer.HasValidAsset &&
             m_GaussianSplatRenderer.HasValidRenderSetup;
 
-        internal bool HasValidLightSource => pointLight != null ? pointLight.isActiveAndEnabled : pointLightTransform != null;
+        internal bool HasValidLightSource => pointLight != null
+            ? (pointLight.isActiveAndEnabled && pointLight.type == LightType.Point)
+            : pointLightTransform != null;
         private Transform EffectiveLightTransform => pointLight != null ? pointLight.transform : pointLightTransform;
 
         // 이전 상태 저장 변수들
@@ -203,6 +205,8 @@ namespace GaussianSplatting.Runtime
             shadowDistanceBiasScale = Mathf.Clamp(shadowDistanceBiasScale, 0.0f, 2.0f);
             lightRange = Mathf.Max(0.1f, lightRange);
             attenuationSoftening = Mathf.Max(0.01f, attenuationSoftening);
+            if (pointLight != null && pointLight.type != LightType.Point)
+                Debug.LogWarning($"[{nameof(GaussianSplatShadowRenderer)}] pointLight는 Point 타입이어야 합니다 (현재: {pointLight.type}).", this);
         }
 
         private float GetEffectiveNearPlane() => Mathf.Max(0.01f, lightNearPlane);
@@ -375,11 +379,13 @@ namespace GaussianSplatting.Runtime
             Color directLight = Color.white * lightBrightness;
             if (pointLight != null && syncUnityLightSettings)
             {
-                Color lightColor = pointLight.color;
+                // pointLight.color is sRGB (gamma), while CorrelatedColorTemperatureToRGB returns linear RGB.
+                Color lightColor = useLinearLighting ? pointLight.color.linear : pointLight.color;
                 if (pointLight.useColorTemperature)
-                    lightColor *= Mathf.CorrelatedColorTemperatureToRGB(pointLight.colorTemperature);
-                if (useLinearLighting)
-                    lightColor = lightColor.linear;
+                {
+                    Color cctLinear = Mathf.CorrelatedColorTemperatureToRGB(pointLight.colorTemperature);
+                    lightColor *= useLinearLighting ? cctLinear : cctLinear.gamma;
+                }
                 directLight = lightColor * (Mathf.Max(0.0f, pointLight.intensity) * lightBrightness);
             }
             cmd.SetGlobalVector(s_PointLightColorID_Main,
