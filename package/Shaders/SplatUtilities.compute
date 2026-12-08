@@ -198,22 +198,124 @@ float _LightNearPlaneGS;
 float4 _LightZBufferParams;
 float _LightBrightness;
 float _ShadowBrightness;
+float4 _ShadowPcfParams;
+float4 _PointLightColor;
+float4 _PointLightAttenParams;
 
-bool SamplePointShadowCompute(float3 worldPos)
+static const float2 kPcfOffsets9[9] =
+{
+    float2(0.000000f, 0.000000f),
+    float2(0.353553f, 0.353553f),
+    float2(-0.353553f, 0.353553f),
+    float2(-0.353553f, -0.353553f),
+    float2(0.353553f, -0.353553f),
+    float2(1.000000f, 0.000000f),
+    float2(0.000000f, 1.000000f),
+    float2(-1.000000f, 0.000000f),
+    float2(0.000000f, -1.000000f),
+};
+
+static const float2 kPcfOffsets17[17] =
+{
+    float2(0.000000f, 0.000000f),
+    float2(0.520000f, 0.000000f),
+    float2(0.260000f, 0.450333f),
+    float2(-0.259999f, 0.450333f),
+    float2(-0.520000f, 0.000000f),
+    float2(-0.260000f, -0.450333f),
+    float2(0.259999f, -0.450333f),
+    float2(1.000000f, 0.000000f),
+    float2(0.809016f, 0.587785f),
+    float2(0.309016f, 0.951056f),
+    float2(-0.309016f, 0.951056f),
+    float2(-0.809016f, 0.587785f),
+    float2(-1.000000f, 0.000000f),
+    float2(-0.809016f, -0.587785f),
+    float2(-0.309016f, -0.951056f),
+    float2(0.309016f, -0.951056f),
+    float2(0.809016f, -0.587785f),
+};
+
+float SamplePointShadowTap(float3 sampleVec, float effectiveBias)
+{
+    // Project onto the dominant axis of the face sampled by this tap.
+    float3 absSample = abs(sampleVec);
+    float sampleLinearDepth = max(absSample.x, max(absSample.y, absSample.z));
+    float rawDepth = _ShadowCubemap.SampleLevel(sampler_point_clamp, sampleVec, 0).r;
+    float mapLinearDepth = rcp(_LightZBufferParams.z * rawDepth + _LightZBufferParams.w);
+    if (mapLinearDepth >= _LightFarPlaneGS - 1e-3f)
+        return 1.0f;
+
+    return sampleLinearDepth <= mapLinearDepth + effectiveBias ? 1.0f : 0.0f;
+}
+
+float3 FastSRGBToLinear(float3 c)
+{
+    c = max(c, 0.0f);
+    return c <= 0.04045f ? c / 12.92f : pow((c + 0.055f) / 1.055f, 2.4f);
+}
+
+float3 FastLinearToSRGB(float3 c)
+{
+    c = max(c, 0.0f);
+    return c <= 0.0031308f ? c * 12.92f : 1.055f * pow(c, 1.0f / 2.4f) - 0.055f;
+}
+
+float SamplePointShadowCompute(float3 worldPos)
 {
     float3 lightVec = worldPos - _PointLightPosition;
     float3 absLightVec = abs(lightVec);
     float currentLinearDepth = max(absLightVec.x, max(absLightVec.y, absLightVec.z));
     if (currentLinearDepth < _LightNearPlaneGS || currentLinearDepth > _LightFarPlaneGS)
-        return true;
+        return 1.0f;
 
-    float shadowMapNonLinearDepth = _ShadowCubemap.SampleLevel(sampler_point_clamp, lightVec, 0).r;
-    float shadowMapLinearDepth = rcp(_LightZBufferParams.z * shadowMapNonLinearDepth + _LightZBufferParams.w);
-    if (shadowMapLinearDepth >= _LightFarPlaneGS - 1e-3)
-        return true;
+    float texelWorldSize = 2.0f * currentLinearDepth * _ShadowPcfParams.y;
+    float effectiveBias = _ShadowBias + _ShadowPcfParams.z * texelWorldSize;
+    if (_ShadowPcfParams.w < 0.5f || _ShadowPcfParams.x <= 1e-5f)
+        return SamplePointShadowTap(lightVec, effectiveBias);
 
-    return currentLinearDepth <= shadowMapLinearDepth + _ShadowBias;
+    float dist = length(lightVec);
+    float3 dir = lightVec / max(dist, 1e-6f);
+    float3 upRef = abs(dir.y) < 0.99f ? float3(0.0f, 1.0f, 0.0f) : float3(1.0f, 0.0f, 0.0f);
+    float3 tangent = normalize(cross(upRef, dir));
+    float3 bitangent = cross(dir, tangent);
+    float diskRadius = _ShadowPcfParams.x * texelWorldSize;
+
+    float visSum = 0.0f;
+    if (_ShadowPcfParams.w < 1.5f)
+    {
+        [unroll]
+        for (int i = 0; i < 9; ++i)
+        {
+            float2 off = kPcfOffsets9[i];
+            float3 sampleVec = lightVec + diskRadius * (off.x * tangent + off.y * bitangent);
+            visSum += SamplePointShadowTap(sampleVec, effectiveBias);
+        }
+        return visSum * (1.0f / 9.0f);
+    }
+
+    [unroll]
+    for (int i = 0; i < 17; ++i)
+    {
+        float2 off = kPcfOffsets17[i];
+        float3 sampleVec = lightVec + diskRadius * (off.x * tangent + off.y * bitangent);
+        visSum += SamplePointShadowTap(sampleVec, effectiveBias);
+    }
+    return visSum * (1.0f / 17.0f);
 }
+
+float ComputePointLightAttenuation(float3 lightVec)
+{
+    if (_PointLightAttenParams.x <= 0.0f)
+        return 1.0f;
+
+    float distSq = dot(lightVec, lightVec);
+    float factor = distSq * _PointLightAttenParams.x;
+    float smoothFactor = saturate(1.0f - factor * factor);
+    float windowAtten = smoothFactor * smoothFactor;
+    return windowAtten / (distSq + max(_PointLightAttenParams.y, 1e-4f));
+}
+
 
 [numthreads(GROUP_SIZE,1,1)]
 void CSCalcViewData (uint3 id : SV_DispatchThreadID)
@@ -277,9 +379,28 @@ void CSCalcViewData (uint3 id : SV_DispatchThreadID)
         col.rgb = ShadeSH(splat.sh, objViewDir, _SHOrder, _SHOnly != 0);
         if (_ShadowEnabled != 0)
         {
-            half visibility = SamplePointShadowCompute(centerWorldPos) ? 1.0h : 0.0h;
-            half lightIntensity = lerp(_ShadowBrightness, _LightBrightness, visibility);
-            col.rgb *= lightIntensity;
+            float visibility = SamplePointShadowCompute(centerWorldPos);
+            float3 ambient = _ShadowBrightness.xxx;
+            float3 lightFactor;
+            if (_PointLightAttenParams.x > 0.0f)
+            {
+                float atten = ComputePointLightAttenuation(centerWorldPos - _PointLightPosition);
+                lightFactor = ambient + _PointLightColor.rgb * (visibility * atten);
+            }
+            else
+            {
+                lightFactor = lerp(ambient, _PointLightColor.rgb, visibility);
+            }
+
+            if (_PointLightColor.w >= 0.5f)
+            {
+                float3 linearCol = FastSRGBToLinear(col.rgb);
+                col.rgb = (half3)FastLinearToSRGB(linearCol * lightFactor);
+            }
+            else
+            {
+                col.rgb *= (half3)lightFactor;
+            }
         }
         col.a = min(splat.opacity * opacityScale, 65000);
         view.color.x = (f32tof16(col.r) << 16) | f32tof16(col.g);
