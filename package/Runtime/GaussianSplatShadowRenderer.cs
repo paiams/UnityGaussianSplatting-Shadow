@@ -65,6 +65,8 @@ namespace GaussianSplatting.Runtime
         [Header("디버깅 (Debugging)")]
         [Tooltip("디버깅을 위해 매 프레임 큐브맵 렌더링을 강제합니다 (성능 저하 유발).")]
         public bool forceCubemapRenderForDebug = false;
+        [Tooltip("Scene 뷰에서 광원 위치, Near/Far 큐브맵 범위 및 감쇠 반경 기즈모를 표시합니다.")]
+        public bool showShadowGizmos = true;
 
         private RenderTexture m_ShadowCubemapRT; // URP 경로에서 재사용할 큐브맵 RT
         private bool m_ShadowCubemapValid;
@@ -685,5 +687,60 @@ namespace GaussianSplatting.Runtime
             m_SharedLightDataBuffer?.Dispose();
             m_SharedLightDataBuffer = null;
         }
+
+#if UNITY_EDITOR
+        private void OnDrawGizmos()
+        {
+            if (!showShadowGizmos || !HasValidLightSource)
+                return;
+
+            var lightTr = EffectiveLightTransform;
+            var activeGo = UnityEditor.Selection.activeGameObject;
+            bool isSelected = activeGo == gameObject || (lightTr != null && activeGo == lightTr.gameObject);
+            if (!isSelected)
+                return;
+
+            Vector3 pos = lightTr.position;
+            float near = GetEffectiveNearPlane();
+            float far = GetEffectiveFarPlane();
+
+            Color prevColor = Gizmos.color;
+            Matrix4x4 prevMatrix = Gizmos.matrix;
+            Gizmos.matrix = Matrix4x4.identity;
+
+            // Light center marker
+            Color lightTint = (pointLight != null && syncUnityLightSettings) ? pointLight.color : Color.yellow;
+            lightTint.a = 0.9f;
+            Gizmos.color = lightTint;
+            Gizmos.DrawWireSphere(pos, Mathf.Min(0.15f, near * 0.25f));
+
+            // Cubemap axis indicators (+X red, +Y green, +Z blue)
+            float axisLen = Mathf.Max(0.25f, near * 0.6f);
+            Gizmos.color = new Color(1.0f, 0.3f, 0.3f, 0.85f);
+            Gizmos.DrawLine(pos, pos + Vector3.right * axisLen);
+            Gizmos.color = new Color(0.3f, 1.0f, 0.3f, 0.85f);
+            Gizmos.DrawLine(pos, pos + Vector3.up * axisLen);
+            Gizmos.color = new Color(0.3f, 0.6f, 1.0f, 0.85f);
+            Gizmos.DrawLine(pos, pos + Vector3.forward * axisLen);
+
+            // Exact L-infinity cubemap Near/Far clip bounds
+            Gizmos.color = new Color(0.2f, 0.9f, 1.0f, 0.75f);
+            Gizmos.DrawWireCube(pos, Vector3.one * (near * 2.0f));
+
+            Gizmos.color = new Color(1.0f, 0.85f, 0.2f, 0.35f);
+            Gizmos.DrawWireCube(pos, Vector3.one * (far * 2.0f));
+
+            // Spherical L2 distance attenuation range
+            if (enableDistanceAttenuation)
+            {
+                float attenRange = GetEffectiveAttenuationRange();
+                Gizmos.color = new Color(1.0f, 0.55f, 0.15f, 0.6f);
+                Gizmos.DrawWireSphere(pos, attenRange);
+            }
+
+            Gizmos.matrix = prevMatrix;
+            Gizmos.color = prevColor;
+        }
+#endif
     }
 }

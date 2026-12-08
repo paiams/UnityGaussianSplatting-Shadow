@@ -1,3 +1,13 @@
 ﻿fileFormatVersion: 2
 guid: 7570fa2f8a134661aec56fbf54b2a277
 timeCreated: 1748166298
+MonoImporter:
+  externalObjects: {}
+  serializedVersion: 2
+  defaultReferences:
+  - shadowCasterShader: {fileID: 4800000, guid: b500209251114f9c940c64601e4f0b36, type: 3}
+  executionOrder: 0
+  icon: {instanceID: 0}
+  userData: 
+  assetBundleName: 
+  assetBundleVariant: 
