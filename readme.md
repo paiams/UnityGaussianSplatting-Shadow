@@ -178,6 +178,9 @@ This system renders dynamic point-light shadows for 3D Gaussian Splatting in Uni
   - 1/9/17-tap tangent-plane PCF soft shadows with distance-scaled bias.
   - IEC sRGB↔Linear lighting correction with FP16 overflow clamping.
   - Unity `Light` (`LightType.Point`) color, CCT, intensity, range, and smooth inverse-square attenuation integration.
+- **Editor Tooling**:
+  - Scene View Gizmos (`showShadowGizmos`) visualizing light origin, `+X/+Y/+Z` cubemap axes, Near/Far cubemap bounds, and spherical distance attenuation range.
+  - Automatic `ShadowCasterSplat.shader` assignment via `defaultReferences` in `GaussianSplatShadowRenderer.cs.meta`.
 
 ### Potential Future Improvements:
 
@@ -188,5 +191,5 @@ This system renders dynamic point-light shadows for 3D Gaussian Splatting in Uni
 - **Additional Light Types & Volumetric Shadows**:
   - Support Directional (CSM), Spot, and multiple point lights.
   - Explore stochastic alpha + PCF or transmittance/optical-depth shadow maps for semi-transparent 3DGS regions.
-- **Editor Tooling**:
-  - Add `defaultReferences` for `ShadowCasterSplat.shader`, a dedicated `CustomEditor`, light-range gizmos, and a cubemap preview inspector.
+- **Additional Editor Tooling**:
+  - Add a dedicated `CustomEditor` and a live 6-face cubemap preview inspector.

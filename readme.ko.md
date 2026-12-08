@@ -177,6 +177,9 @@ graph TD
   - 1/9/17-tap 직교 접평면 PCF 소프트 섀도우 및 거리 비례 바이어스.
   - IEC sRGB↔Linear 리니어 조명 보정 및 FP16 오버플로우 보호.
   - Unity `Light`(`LightType.Point`) 색상·색온도(CCT)·강도·범위·역제곱 거리 감쇠 연동.
+- **에디터 편의성**:
+  - Scene 뷰 기즈모(`showShadowGizmos`)로 광원 중심, `+X/+Y/+Z` 큐브맵 축, Near/Far 정육면체 경계, 구형 거리 감쇠 반경 시각화.
+  - `GaussianSplatShadowRenderer.cs.meta`의 `defaultReferences`를 통한 `ShadowCasterSplat.shader` 자동 바인딩.
 
 ### 향후 확장 가능 사항:
 
@@ -187,5 +190,5 @@ graph TD
 - **추가 광원 및 반투명 3DGS 특화 그림자**:
   - Directional(CSM), Spot 및 다중 포인트 라이트 지원.
   - Stochastic Alpha + PCF 또는 누적 광학 깊이(Transmittance) 기반 반투명 섀도우 맵 확장.
-- **에디터 편의 도구**:
-  - `ShadowCasterSplat.shader` `defaultReferences` 자동 바인딩, 전용 `CustomEditor`, 광원 범위 Gizmo 및 큐브맵 프리뷰 추가.
+- **추가 에디터 도구**:
+  - 전용 `CustomEditor` 및 큐브맵 6면 실시간 프리뷰 인스펙터 추가.
