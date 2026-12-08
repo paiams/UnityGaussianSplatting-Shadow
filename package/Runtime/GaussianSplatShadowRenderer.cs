@@ -13,13 +13,38 @@ namespace GaussianSplatting.Runtime
     [RequireComponent(typeof(GaussianSplatRenderer))]
     public class GaussianSplatShadowRenderer : MonoBehaviour
     {
-        [FormerlySerializedAs("pointLightPosition")] [Header("광원 설정 (Light Settings)")]
+        public enum ShadowSoftnessQuality { Hard = 0, Medium = 1, High = 2 }
+
+        [Header("광원 설정 (Light Settings)")]
+        [Tooltip("그림자에 사용할 Unity 점 광원입니다. 지정하면 아래의 광원 위치보다 우선합니다.")]
+        public Light pointLight;
+        [FormerlySerializedAs("pointLightPosition")]
+        [Tooltip("Unity 점 광원을 지정하지 않았을 때 사용할 광원 위치입니다.")]
         public Transform pointLightTransform;
+        [Tooltip("Unity 광원의 색상, 색온도, 강도, 범위를 사용합니다.")]
+        public bool syncUnityLightSettings = true;
         
-        [Range(0.0f, 1.0f), Tooltip("그림자가 없는 영역의 밝기")]
+        [Range(0.0f, 2.0f), Tooltip("그림자가 없는 영역의 밝기 배율입니다.")]
         public float lightBrightness = 1.0f;
         [Range(0.0f, 1.0f), Tooltip("그림자가 진 영역의 밝기")]
         public float shadowBrightness = 0.2f;
+
+        [Tooltip("선형 색 공간에서 조명을 계산합니다.")]
+        public bool useLinearLighting = true;
+        [Tooltip("광원과의 거리에 따라 밝기를 줄이고 광원 범위에 이르면 빛을 없앱니다.")]
+        public bool enableDistanceAttenuation = false;
+        [Min(0.1f), Tooltip("Unity 광원 설정과 동기화하지 않을 때 거리 감쇠에 사용할 범위입니다.")]
+        public float lightRange = 10.0f;
+        [Min(0.01f), Tooltip("광원 가까이에서 밝기가 급격히 커지는 것을 완화하는 거리입니다.")]
+        public float attenuationSoftening = 1.0f;
+
+        [Header("소프트 섀도우 (Soft Shadows / PCF)")]
+        [Tooltip("그림자 필터의 샘플 수입니다. Hard는 1개, Medium은 9개, High는 17개를 사용합니다.")]
+        public ShadowSoftnessQuality shadowSoftnessQuality = ShadowSoftnessQuality.Medium;
+        [Range(0.0f, 4.0f), Tooltip("큐브맵 텍셀 단위로 지정하는 그림자 필터 반경입니다.")]
+        public float pcfFilterRadius = 1.5f;
+        [Range(0.0f, 2.0f), Tooltip("기본 깊이 바이어스에 더할 텍셀의 월드 공간 크기 배율입니다.")]
+        public float shadowDistanceBiasScale = 0.5f;
 
         [Header("그림자 맵 설정 (Shadow Map Settings)")]
         public int shadowCubemapResolution = 1024;
@@ -56,6 +81,9 @@ namespace GaussianSplatting.Runtime
         internal bool HasValidSplatRenderer => m_GaussianSplatRenderer != null &&
             m_GaussianSplatRenderer.isActiveAndEnabled && m_GaussianSplatRenderer.HasValidAsset &&
             m_GaussianSplatRenderer.HasValidRenderSetup;
+
+        internal bool HasValidLightSource => pointLight != null ? pointLight.isActiveAndEnabled : pointLightTransform != null;
+        private Transform EffectiveLightTransform => pointLight != null ? pointLight.transform : pointLightTransform;
 
         // 이전 상태 저장 변수들
         private Vector3 m_PreviousLightPosition;
@@ -98,6 +126,9 @@ namespace GaussianSplatting.Runtime
         
         private static readonly int s_LightBrightnessID_Main = Shader.PropertyToID("_LightBrightness");
         private static readonly int s_ShadowBrightnessID_Main = Shader.PropertyToID("_ShadowBrightness");
+        private static readonly int s_ShadowPcfParamsID_Main = Shader.PropertyToID("_ShadowPcfParams");
+        private static readonly int s_PointLightColorID_Main = Shader.PropertyToID("_PointLightColor");
+        private static readonly int s_PointLightAttenParamsID_Main = Shader.PropertyToID("_PointLightAttenParams");
 
         private ComputeShader m_SplatUtilitiesCS;
         private GraphicsBuffer m_LightViewDataBuffer;
@@ -168,12 +199,29 @@ namespace GaussianSplatting.Runtime
             if (shadowCubemapResolution < 16) shadowCubemapResolution = 16;
             lightNearPlane = Mathf.Max(0.01f, lightNearPlane);
             if (lightFarPlane <= lightNearPlane) lightFarPlane = lightNearPlane + 0.1f;
-            m_LightDirty = true;
+            pcfFilterRadius = Mathf.Clamp(pcfFilterRadius, 0.0f, 4.0f);
+            shadowDistanceBiasScale = Mathf.Clamp(shadowDistanceBiasScale, 0.0f, 2.0f);
+            lightRange = Mathf.Max(0.1f, lightRange);
+            attenuationSoftening = Mathf.Max(0.01f, attenuationSoftening);
+        }
+
+        private float GetEffectiveNearPlane() => Mathf.Max(0.01f, lightNearPlane);
+
+        private float GetEffectiveFarPlane()
+        {
+            float rawFar = pointLight != null && syncUnityLightSettings ? pointLight.range : lightFarPlane;
+            return Mathf.Max(GetEffectiveNearPlane() + 0.01f, rawFar);
+        }
+
+        private float GetEffectiveAttenuationRange()
+        {
+            float rawRange = pointLight != null && syncUnityLightSettings ? pointLight.range : lightRange;
+            return Mathf.Max(GetEffectiveNearPlane() + 0.01f, rawRange);
         }
 
         public bool IsRenderNeeded()
         {
-            if (!pointLightTransform) return false;
+            if (!HasValidLightSource) return false;
             m_LightDirty |= HasLightViewChanged();
             return m_LightDirty || forceCubemapRenderForDebug;
         }
@@ -217,7 +265,7 @@ namespace GaussianSplatting.Runtime
         public void RenderShadowFacesURP(CommandBuffer cmd, RenderTexture shadowCubemap)
         {
             m_ShadowCubemapValid = false;
-            if (!pointLightTransform || !HasValidSplatRenderer) return;
+            if (!HasValidLightSource || !HasValidSplatRenderer) return;
             if (shadowCubemap == null)
             {
                 Debug.LogError("RenderShadowFacesURP: 큐브맵 RenderTexture가 준비되지 않았습니다.", this);
@@ -240,8 +288,8 @@ namespace GaussianSplatting.Runtime
             if (m_SharedDataDirty)
                 DispatchSharedDataKernel(cmd);
 
-            float near = Mathf.Max(0.01f, lightNearPlane);
-            float far = Mathf.Max(near + 0.01f, lightFarPlane);
+            float near = GetEffectiveNearPlane();
+            float far = GetEffectiveFarPlane();
             Matrix4x4 lightProjectionMatrix = GL.GetGPUProjectionMatrix(Matrix4x4.Perspective(90f, 1.0f, near, far), true);
             Matrix4x4 o2w = m_GaussianSplatRenderer.transform.localToWorldMatrix;
             float objectMaxScale = Mathf.Max(o2w.GetColumn(0).magnitude, Mathf.Max(o2w.GetColumn(1).magnitude, o2w.GetColumn(2).magnitude));
@@ -308,17 +356,39 @@ namespace GaussianSplatting.Runtime
 
         public void SetGlobalShadowParameters(CommandBuffer cmd)
         {
-            if (!pointLightTransform) return;
-            float near = Mathf.Max(0.01f, lightNearPlane);
-            float far = Mathf.Max(near + 0.01f, lightFarPlane);
+            if (!HasValidLightSource) return;
+            float near = GetEffectiveNearPlane();
+            float far = GetEffectiveFarPlane();
 
-            cmd.SetGlobalVector(s_PointLightPositionID_Main, pointLightTransform.position);
+            cmd.SetGlobalVector(s_PointLightPositionID_Main, EffectiveLightTransform.position);
             cmd.SetGlobalFloat(s_ShadowBiasID_Main, shadowBias);
             cmd.SetGlobalFloat(s_LightFarPlaneID_Main, far);
             cmd.SetGlobalFloat(s_LightNearPlaneID_Main, near);
             
             cmd.SetGlobalFloat(s_LightBrightnessID_Main, lightBrightness);
             cmd.SetGlobalFloat(s_ShadowBrightnessID_Main, shadowBrightness);
+
+            float pcfRadius = shadowSoftnessQuality == ShadowSoftnessQuality.Hard ? 0.0f : Mathf.Max(0.0f, pcfFilterRadius);
+            cmd.SetGlobalVector(s_ShadowPcfParamsID_Main, new Vector4(pcfRadius,
+                1.0f / Mathf.Max(16, shadowCubemapResolution), Mathf.Max(0.0f, shadowDistanceBiasScale), (float)shadowSoftnessQuality));
+
+            Color directLight = Color.white * lightBrightness;
+            if (pointLight != null && syncUnityLightSettings)
+            {
+                Color lightColor = pointLight.color;
+                if (pointLight.useColorTemperature)
+                    lightColor *= Mathf.CorrelatedColorTemperatureToRGB(pointLight.colorTemperature);
+                if (useLinearLighting)
+                    lightColor = lightColor.linear;
+                directLight = lightColor * (Mathf.Max(0.0f, pointLight.intensity) * lightBrightness);
+            }
+            cmd.SetGlobalVector(s_PointLightColorID_Main,
+                new Vector4(directLight.r, directLight.g, directLight.b, useLinearLighting ? 1.0f : 0.0f));
+
+            float range = GetEffectiveAttenuationRange();
+            float inverseRangeSquared = enableDistanceAttenuation ? 1.0f / (range * range) : 0.0f;
+            float softeningSquared = Mathf.Max(1e-4f, attenuationSoftening * attenuationSoftening);
+            cmd.SetGlobalVector(s_PointLightAttenParamsID_Main, new Vector4(inverseRangeSquared, softeningSquared, 0.0f, 0.0f));
             
             // 2. _LightZBufferParams 계산 및 설정
             Vector4 zBufferParams;
@@ -385,11 +455,11 @@ namespace GaussianSplatting.Runtime
         private bool HasLightViewChanged()
         {
             return HasSharedDataChanged() ||
-                   m_PreviousLightPosition != pointLightTransform.position ||
+                   m_PreviousLightPosition != EffectiveLightTransform.position ||
                    m_PreviousObjectMatrix != m_GaussianSplatRenderer.transform.localToWorldMatrix ||
                    m_PreviousResolution != shadowCubemapResolution ||
-                   m_PreviousNear != lightNearPlane ||
-                   m_PreviousFar != lightFarPlane ||
+                   m_PreviousNear != GetEffectiveNearPlane() ||
+                   m_PreviousFar != GetEffectiveFarPlane() ||
                    m_PreviousAlpha != shadowAlphaCutoff ||
                    m_ShadowCasterMaterial == null || m_ShadowCasterMaterial.shader != shadowCasterShader;
         }
@@ -397,11 +467,11 @@ namespace GaussianSplatting.Runtime
         private void UpdatePreviousSettings()
         {
             var r = m_GaussianSplatRenderer;
-            if (!r || !r.asset || !pointLightTransform) return;
-            m_PreviousLightPosition = pointLightTransform.position;
+            if (!r || !r.asset || !HasValidLightSource) return;
+            m_PreviousLightPosition = EffectiveLightTransform.position;
             m_PreviousResolution = shadowCubemapResolution;
-            m_PreviousNear = lightNearPlane;
-            m_PreviousFar = lightFarPlane;
+            m_PreviousNear = GetEffectiveNearPlane();
+            m_PreviousFar = GetEffectiveFarPlane();
             m_PreviousAlpha = shadowAlphaCutoff;
             m_PreviousObjectMatrix = r.transform.localToWorldMatrix;
             m_PreviousSplatScale = r.m_SplatScale;
@@ -470,7 +540,7 @@ namespace GaussianSplatting.Runtime
         // https://discussions.unity.com/t/unity-custom-camera-view-matrix-in-shader/533800/5
         private Matrix4x4 GetLightViewMatrixForFace(CubemapFace face)
         {
-            if (!pointLightTransform) return Matrix4x4.identity;
+            if (!HasValidLightSource) return Matrix4x4.identity;
             Vector3 right, up, forward;
     
             // Unity 큐브맵 렌더링 표준 좌표계 기준
@@ -511,7 +581,7 @@ namespace GaussianSplatting.Runtime
             }
 
             // UNITY_MATRIX_V와 동일한 구조의 View Matrix를 직접 계산
-            Vector3 pos = pointLightTransform.position;
+            Vector3 pos = EffectiveLightTransform.position;
             Matrix4x4 matrix = new Matrix4x4();
     
             // Rotation part (좌표축 변환)

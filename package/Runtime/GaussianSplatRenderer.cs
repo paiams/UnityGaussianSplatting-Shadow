@@ -120,7 +120,7 @@ namespace GaussianSplatting.Runtime
             foreach (var sr in m_ShadowRenderers)
             {
                 if (sr != null && sr.isActiveAndEnabled && sr.HasValidSplatRenderer &&
-                    sr.pointLightTransform != null && sr.shadowCasterShader != null)
+                    sr.HasValidLightSource && sr.shadowCasterShader != null)
                     return sr;
             }
             return null;
