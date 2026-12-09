@@ -12,6 +12,7 @@ namespace GaussianSplatting.HybridDemo
     public enum DemoComparisonMode { Unshadowed = 0, ProxyOnly = 1, MultiLightQtsm = 2 }
     public enum DemoPosePreset { UnderCanopy = 0, SunlitClearing = 1 }
 
+    [ExecuteAlways]
     public sealed class HybridDemoRig : MonoBehaviour
     {
         public const string DefaultBackdropUrl = "https://raw.githubusercontent.com/nianticlabs/spz/main/samples/racoonfamily.spz";
@@ -33,10 +34,22 @@ namespace GaussianSplatting.HybridDemo
         public DemoComparisonMode currentMode = DemoComparisonMode.MultiLightQtsm;
         public bool showOnScreenHud = true;
 
+        static readonly int s_ProxyShadowMap = Shader.PropertyToID("_GSProxyBiRPShadowMap");
+        static readonly int s_HasProxyShadowMap = Shader.PropertyToID("_GSProxyBiRPHasShadowMap");
+
         DemoPosePreset m_CurrentPose;
+        Light m_ProxyShadowLight;
+        CommandBuffer m_ProxyShadowBuffer;
+
+        void OnEnable() => UpdateProxyShadowMap();
+        void OnDisable() => ReleaseProxyShadowMap();
+        void OnDestroy() => ReleaseProxyShadowMap();
 
         void Start()
         {
+            if (!Application.IsPlaying(gameObject))
+                return;
+
             ApplyComparisonMode(currentMode);
             ConfigureWalker();
         }
@@ -62,6 +75,8 @@ namespace GaussianSplatting.HybridDemo
 
             if (directionalSunLight)
                 directionalSunLight.shadows = mode == DemoComparisonMode.Unshadowed ? LightShadows.None : LightShadows.Soft;
+
+            UpdateProxyShadowMap();
 
             if (shoulderSpotLight)
             {
@@ -90,6 +105,37 @@ namespace GaussianSplatting.HybridDemo
             shadowRenderer.enabled = qtsm;
             if (qtsm)
                 shadowRenderer.MarkShadowsDirty();
+        }
+
+        void UpdateProxyShadowMap()
+        {
+            var light = isActiveAndEnabled && currentMode == DemoComparisonMode.ProxyOnly &&
+                GraphicsSettings.currentRenderPipeline == null ? directionalSunLight : null;
+            if (light && light == m_ProxyShadowLight)
+                return;
+
+            ReleaseProxyShadowMap();
+            if (!light)
+                return;
+
+            m_ProxyShadowBuffer = new CommandBuffer { name = "Hybrid Demo Proxy Shadow Map" };
+            m_ProxyShadowBuffer.SetGlobalTexture(s_ProxyShadowMap, BuiltinRenderTextureType.CurrentActive);
+            m_ProxyShadowBuffer.SetGlobalFloat(s_HasProxyShadowMap, 1f);
+            light.AddCommandBuffer(LightEvent.AfterShadowMap, m_ProxyShadowBuffer);
+            m_ProxyShadowLight = light;
+        }
+
+        void ReleaseProxyShadowMap()
+        {
+            if (m_ProxyShadowBuffer == null)
+                return;
+
+            if (m_ProxyShadowLight)
+                m_ProxyShadowLight.RemoveCommandBuffer(LightEvent.AfterShadowMap, m_ProxyShadowBuffer);
+            m_ProxyShadowBuffer.Release();
+            m_ProxyShadowBuffer = null;
+            m_ProxyShadowLight = null;
+            Shader.SetGlobalFloat(s_HasProxyShadowMap, 0f);
         }
 
         public void ApplyPosePreset(DemoPosePreset pose, float walkPhaseRadians = 0.65f)
@@ -121,6 +167,9 @@ namespace GaussianSplatting.HybridDemo
 #if ENABLE_LEGACY_INPUT_MANAGER
         void Update()
         {
+            if (!Application.IsPlaying(gameObject))
+                return;
+
             if (Input.GetKeyDown(KeyCode.Alpha1))
                 ApplyComparisonMode(DemoComparisonMode.Unshadowed);
             if (Input.GetKeyDown(KeyCode.Alpha2))
@@ -139,7 +188,7 @@ namespace GaussianSplatting.HybridDemo
 
         void OnGUI()
         {
-            if (!showOnScreenHud || !Application.isPlaying)
+            if (!showOnScreenHud || !Application.IsPlaying(gameObject))
                 return;
 
             string mode = currentMode switch

@@ -159,20 +159,21 @@ Shader "Hidden/Gaussian Splatting/HybridDemoProxyShadowReceiver"
             Tags { "LightMode"="ForwardBase" }
 
             CGPROGRAM
+            #pragma target 3.5
             #pragma vertex Vert
             #pragma fragment Frag
-            #pragma multi_compile_fwdbase nolightmap nodirlightmap nodynlightmap novertexlight
             #pragma multi_compile_instancing
 
             #include "UnityCG.cginc"
-            #include "AutoLight.cginc"
 
             float _ShadowStrength;
+            float _GSProxyBiRPHasShadowMap;
+            UNITY_DECLARE_SHADOWMAP(_GSProxyBiRPShadowMap);
 
             struct Varyings
             {
                 float4 pos : SV_POSITION;
-                SHADOW_COORDS(0)
+                float3 worldPos : TEXCOORD0;
                 UNITY_VERTEX_OUTPUT_STEREO
             };
 
@@ -182,14 +183,33 @@ Shader "Hidden/Gaussian Splatting/HybridDemoProxyShadowReceiver"
                 UNITY_SETUP_INSTANCE_ID(v);
                 UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(output);
                 output.pos = UnityObjectToClipPos(v.vertex);
-                TRANSFER_SHADOW(output)
+                output.worldPos = mul(unity_ObjectToWorld, v.vertex).xyz;
                 return output;
             }
 
             half4 Frag(Varyings input) : SV_Target
             {
                 UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(input);
-                return half4(0, 0, 0, (1 - SHADOW_ATTENUATION(input)) * _ShadowStrength);
+                if (_GSProxyBiRPHasShadowMap < 0.5)
+                    return 0;
+
+                float3 offset0 = input.worldPos - unity_ShadowSplitSpheres[0].xyz;
+                float3 offset1 = input.worldPos - unity_ShadowSplitSpheres[1].xyz;
+                float3 offset2 = input.worldPos - unity_ShadowSplitSpheres[2].xyz;
+                float3 offset3 = input.worldPos - unity_ShadowSplitSpheres[3].xyz;
+                float4 distanceSq = float4(dot(offset0, offset0), dot(offset1, offset1),
+                    dot(offset2, offset2), dot(offset3, offset3));
+                bool4 inside = distanceSq < unity_ShadowSplitSqRadii;
+                int cascade = inside.x ? 0 : inside.y ? 1 : inside.z ? 2 : inside.w ? 3 : 4;
+                if (cascade == 4)
+                    return 0;
+
+                float4 shadowCoord = mul(unity_WorldToShadow[cascade], float4(input.worldPos, 1.0));
+                if (any(shadowCoord.xyz < 0.0) || any(shadowCoord.xyz > 1.0))
+                    return 0;
+
+                half atten = UNITY_SAMPLE_SHADOW(_GSProxyBiRPShadowMap, shadowCoord.xyz);
+                return half4(0, 0, 0, saturate((1.0 - atten) * _ShadowStrength));
             }
             ENDCG
         }
