@@ -46,11 +46,22 @@ float3 ReconstructWorldPos(int2 px, float eyeDepth)
 
 float3 ComputeShadowLightFactor(int2 px, float3 linearCol)
 {
-    float vis = _ShadowMaskRT.Load(int3(px, 0)).r;
+    float4 mask = _ShadowMaskRT.Load(int3(px, 0));
     float3 ambient = max(_ShadowTintColor.rgb, 0.0) * _ShadowBrightness;
     float preserve = saturate(_ShadowTintColor.w);
     float luma = dot(linearCol, float3(0.2126, 0.7152, 0.0722));
     float darkFactor = 1.0 - smoothstep(0.02, 0.25, luma);
+    if (_GSMultiLightMode != 0u)
+    {
+        float catcherVis = lerp(saturate(mask.a), 1.0, preserve * darkFactor);
+        float3 catcherTint = lerp(saturate(_ShadowTintColor.rgb), float3(1, 1, 1), catcherVis);
+        float3 catcherFactor = catcherTint * catcherVis;
+        if (_QtsmParams.z < 0.5)
+            return catcherFactor;
+        float3 multiAmbient = lerp(ambient, max(ambient, float3(1, 1, 1)), preserve * darkFactor);
+        return (multiAmbient + max(mask.rgb, 0.0)) * catcherFactor;
+    }
+    float vis = mask.r;
     bool attenuated = _PointLightAttenParams.x > 0.0;
     float3 preserveFloor = attenuated ? 1.0 : min(_PointLightColor.rgb, 1.0);
     float3 effectiveAmbient = lerp(ambient, max(ambient, preserveFloor), preserve * darkFactor);

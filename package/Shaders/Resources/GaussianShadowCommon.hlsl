@@ -14,7 +14,7 @@ Texture2DArray<float4> _QtsmCrossingsArray;
 Texture2DArray<float4> _QtsmMetaArray;
 Texture2DArray<float> _QtsmMeshDepthArray;
 uint _QtsmHasMeshDepth;
-float4 _QtsmParams; // resolution, inverse resolution, unused, unused
+float4 _QtsmParams; // resolution, inverse resolution, has Dynamic Lit lights, has Shadow Catcher lights
 float3 _PointLightPosition;
 float _GSShadowBias;
 float _LightNearPlaneGS;
@@ -27,6 +27,23 @@ float4 _PointLightColor; // direct RGB, linear lighting flag
 float4 _PointLightAttenParams; // inverse squared range, squared softening, far fade start ratio, unused
 float4 _ShadowReceiverParams; // normal bias, variance bias, PCSS flag, light radius
 float4 _ShadowTintColor; // linear ambient RGB, baked shadow preservation
+
+#define GS_MAX_SHADOW_LIGHTS 8
+#define GS_MAX_PROJ_SLICES 8
+
+uint _GSMultiLightMode;
+uint _GSMultiLightCount;
+float4 _GSLightPosType[GS_MAX_SHADOW_LIGHTS];
+float4 _GSLightDirSpot[GS_MAX_SHADOW_LIGHTS];
+float4 _GSLightColorStrength[GS_MAX_SHADOW_LIGHTS];
+float4 _GSLightAttenParams[GS_MAX_SHADOW_LIGHTS];
+float4 _GSLightSliceInfo[GS_MAX_SHADOW_LIGHTS];
+float4 _GSLightNearFarBias[GS_MAX_SHADOW_LIGHTS];
+float4x4 _GSProjSliceView[GS_MAX_PROJ_SLICES];
+float4x4 _GSProjSliceVP[GS_MAX_PROJ_SLICES];
+float4 _GSProjSliceDepthRange[GS_MAX_PROJ_SLICES];
+float4 _GSDirRefCamPos;
+float4 _GSDirRefCamForward;
 
 static const float4 kQtsmTauThresholds = float4(0.02f, 0.10f, 0.35f, 1.40f);
 
@@ -137,25 +154,17 @@ float GS_DecodeQtsmTransmittance(float4 crossings, float tauTotal, float u)
     return exp(-lerp(prevTau, tauTotal, (u - prevU) / (1.0f - prevU)));
 }
 
-float2 GS_SampleQtsmTexel(int4 texel, float faceDepth, float effectiveBias, bool includeMeshDepth)
+float2 GS_SampleQtsmDistribution(int4 texel, float evalDepth, float nearPlane, float farPlane, bool linearDepthEncoding)
 {
-    if (includeMeshDepth && _QtsmHasMeshDepth != 0u)
-    {
-        float meshDepth = _QtsmMeshDepthArray.Load(texel);
-        if (meshDepth > 0.0f && meshDepth < _LightFarPlaneGS && faceDepth > meshDepth + effectiveBias)
-            return float2(0.0f, meshDepth);
-    }
-
     float4 meta = _QtsmMetaArray.Load(texel);
     if (meta.w < 0.5f || meta.z <= 0.0f)
         return float2(1.0f, 0.0f);
 
-    float evalDepth = faceDepth - effectiveBias;
-    float tMin = exp2(meta.x);
+    float tMin = linearDepthEncoding ? lerp(nearPlane, farPlane, meta.x) : exp2(meta.x);
     if (evalDepth <= tMin)
         return float2(1.0f, 0.0f);
 
-    float tMax = exp2(meta.y);
+    float tMax = linearDepthEncoding ? lerp(nearPlane, farPlane, meta.y) : exp2(meta.y);
     float4 crossings = _QtsmCrossingsArray.Load(texel);
     float blockerFaceDepth = 0.5f * (tMin + tMax);
     [unroll]
@@ -174,11 +183,40 @@ float2 GS_SampleQtsmTexel(int4 texel, float faceDepth, float effectiveBias, bool
     return float2(GS_DecodeQtsmTransmittance(crossings, meta.z, u), blockerFaceDepth);
 }
 
-float GS_SampleQtsmTap(float3 sampleVec, float faceDepth, float effectiveBias, bool includeMeshDepth,
-    out float blockerFaceDepth)
+float2 GS_SampleQtsmTexelSlice(int2 coord, int qtsmSlice, int meshSlice, float linearDepth,
+    float nearPlane, float farPlane, float effectiveBias, bool includeMeshDepth, bool linearDepthEncoding)
 {
-    float2 uv;
-    int face = GS_QtsmTexel(sampleVec, faceDepth, uv);
+    float2 result = float2(1.0f, 0.0f);
+    if (includeMeshDepth && _QtsmHasMeshDepth != 0u && meshSlice >= 0)
+    {
+        float meshDepth = _QtsmMeshDepthArray.Load(int4(coord, meshSlice, 0));
+        if (meshDepth > 0.0f && meshDepth < farPlane && linearDepth > meshDepth + effectiveBias)
+            result = float2(0.0f, meshDepth);
+    }
+    if (result.x > 0.0f && qtsmSlice >= 0)
+        result = GS_SampleQtsmDistribution(int4(coord, qtsmSlice, 0), linearDepth - effectiveBias,
+            nearPlane, farPlane, linearDepthEncoding);
+    return result;
+}
+
+float2 GS_SampleQtsmTexel(int4 texel, float faceDepth, float effectiveBias, bool includeMeshDepth)
+{
+    if (includeMeshDepth && _QtsmHasMeshDepth != 0u)
+    {
+        float meshDepth = _QtsmMeshDepthArray.Load(texel);
+        if (meshDepth > 0.0f && meshDepth < _LightFarPlaneGS && faceDepth > meshDepth + effectiveBias)
+            return float2(0.0f, meshDepth);
+    }
+    return GS_SampleQtsmDistribution(texel, faceDepth - effectiveBias, _LightNearPlaneGS, _LightFarPlaneGS, false);
+}
+
+float GS_SampleQtsmSliceUV(float2 uv, int qtsmSlice, int meshSlice, float linearDepth,
+    float nearPlane, float farPlane, float effectiveBias, bool includeMeshDepth, bool linearDepthEncoding,
+    out float blockerDepth)
+{
+    blockerDepth = 0.0f;
+    if (any(uv < 0.0f) || any(uv > 1.0f))
+        return 1.0f;
     float2 texCoord = uv * _QtsmParams.x - 0.5f;
     int2 baseTexel = int2(floor(texCoord));
     int texelMax = int(_QtsmParams.x) - 1;
@@ -188,17 +226,30 @@ float GS_SampleQtsmTap(float3 sampleVec, float faceDepth, float effectiveBias, b
     float4 weights = float4((1.0f - fraction.x) * (1.0f - fraction.y), fraction.x * (1.0f - fraction.y),
         (1.0f - fraction.x) * fraction.y, fraction.x * fraction.y);
 
-    float2 tap00 = GS_SampleQtsmTexel(int4(lo, face, 0), faceDepth, effectiveBias, includeMeshDepth);
-    float2 tap10 = GS_SampleQtsmTexel(int4(hi.x, lo.y, face, 0), faceDepth, effectiveBias, includeMeshDepth);
-    float2 tap01 = GS_SampleQtsmTexel(int4(lo.x, hi.y, face, 0), faceDepth, effectiveBias, includeMeshDepth);
-    float2 tap11 = GS_SampleQtsmTexel(int4(hi, face, 0), faceDepth, effectiveBias, includeMeshDepth);
+    float2 tap00 = GS_SampleQtsmTexelSlice(lo, qtsmSlice, meshSlice, linearDepth,
+        nearPlane, farPlane, effectiveBias, includeMeshDepth, linearDepthEncoding);
+    float2 tap10 = GS_SampleQtsmTexelSlice(int2(hi.x, lo.y), qtsmSlice, meshSlice, linearDepth,
+        nearPlane, farPlane, effectiveBias, includeMeshDepth, linearDepthEncoding);
+    float2 tap01 = GS_SampleQtsmTexelSlice(int2(lo.x, hi.y), qtsmSlice, meshSlice, linearDepth,
+        nearPlane, farPlane, effectiveBias, includeMeshDepth, linearDepthEncoding);
+    float2 tap11 = GS_SampleQtsmTexelSlice(hi, qtsmSlice, meshSlice, linearDepth,
+        nearPlane, farPlane, effectiveBias, includeMeshDepth, linearDepthEncoding);
     float4 vis = float4(tap00.x, tap10.x, tap01.x, tap11.x);
     float4 depths = float4(tap00.y, tap10.y, tap01.y, tap11.y);
 
     float4 blockerWeights = weights * (1.0f - vis);
     float blockerWeight = dot(blockerWeights, 1.0f);
-    blockerFaceDepth = dot(blockerWeights, depths) / max(blockerWeight, 1e-6f);
+    blockerDepth = dot(blockerWeights, depths) / max(blockerWeight, 1e-6f);
     return saturate(dot(weights, vis));
+}
+
+float GS_SampleQtsmTap(float3 sampleVec, float faceDepth, float effectiveBias, bool includeMeshDepth,
+    out float blockerFaceDepth)
+{
+    float2 uv;
+    int face = GS_QtsmTexel(sampleVec, faceDepth, uv);
+    return GS_SampleQtsmSliceUV(saturate(uv), face, face, faceDepth, _LightNearPlaneGS, _LightFarPlaneGS,
+        effectiveBias, includeMeshDepth, false, blockerFaceDepth);
 }
 
 float SampleGaussianPointShadowTapFrom(TextureCube shadowCube, float3 sampleVec, float effectiveBias,
@@ -379,6 +430,249 @@ float SampleGaussianPointShadow(float3 worldPos, float3 worldNormal, float2 pixe
 float SampleGaussianSplatOnlyPointShadow(float3 worldPos, float3 worldNormal, float2 pixelCoord)
 {
     return SampleGaussianPointShadowReceiverPlaneFrom(_SplatOnlyShadowCubemap, worldPos, worldNormal, 0.0f, pixelCoord, false);
+}
+
+struct GS_ReceiverSlice
+{
+    int type;
+    int projSlice;
+    int qtsmBase;
+    int meshBase;
+    float2 nearFar;
+    float3 lightPos;
+};
+
+bool GS_ProjectReceiver(GS_ReceiverSlice slice, float3 pos, out float2 uv, out float depth, out int face)
+{
+    uv = 0.0f;
+    face = 0;
+    if (slice.type == 0)
+    {
+        float3 ray = pos - slice.lightPos;
+        depth = GS_GetLightFaceDepth(ray);
+        if (depth <= 1e-6f)
+            return false;
+        face = GS_QtsmTexel(ray, depth, uv);
+    }
+    else
+    {
+        float4 clip = mul(_GSProjSliceVP[slice.projSlice], float4(pos, 1.0f));
+        depth = -mul(_GSProjSliceView[slice.projSlice], float4(pos, 1.0f)).z;
+        if (clip.w <= 1e-6f)
+            return false;
+        uv = 0.5f + 0.5f * clip.xy / clip.w;
+    }
+    return depth >= slice.nearFar.x && depth <= slice.nearFar.y && all(uv >= 0.0f) && all(uv <= 1.0f);
+}
+
+float GS_ReceiverTap(GS_ReceiverSlice slice, float3 pos, float bias, bool includeMeshDepth, out float blocker)
+{
+    int face;
+    float depth;
+    float2 uv;
+    blocker = 0.0f;
+    if (!GS_ProjectReceiver(slice, pos, uv, depth, face))
+        return 1.0f;
+    float vis = GS_SampleQtsmSliceUV(uv, slice.qtsmBase < 0 ? -1 : slice.qtsmBase + face,
+        slice.meshBase < 0 ? -1 : slice.meshBase + face, depth, slice.nearFar.x, slice.nearFar.y, bias,
+        includeMeshDepth, slice.type == 2, blocker);
+    if (slice.type != 2)
+        blocker *= length(pos - slice.lightPos) / max(depth, 1e-6f);
+    return vis;
+}
+
+float GS_FilterLightSlice(uint index, int cascade, float3 pos, float3 normal, float depthStdDev,
+    float2 pixelCoord, bool includeMeshDepth, out bool covered)
+{
+    float4 slices = _GSLightSliceInfo[index];
+    float4 settings = _GSLightNearFarBias[index];
+    GS_ReceiverSlice slice;
+    slice.type = int(_GSLightPosType[index].w);
+    slice.lightPos = _GSLightPosType[index].xyz;
+    slice.projSlice = int(_GSLightDirSpot[index].w) + cascade;
+    slice.qtsmBase = slices.x < 0.0f ? -1 : int(slices.x) + cascade;
+    slice.meshBase = slices.y < 0.0f ? -1 : int(slices.y) + cascade;
+    slice.nearFar = settings.xy;
+    float texelSize = 2.0f * _QtsmParams.y;
+    covered = false;
+    if (slice.type != 0 && (slice.projSlice < 0 || slice.projSlice >= GS_MAX_PROJ_SLICES))
+        return 1.0f;
+    if (slice.type != 0)
+    {
+        float4 range = _GSProjSliceDepthRange[slice.projSlice];
+        slice.nearFar = range.xy;
+        texelSize = range.z;
+    }
+    float2 uv;
+    float depth;
+    int face;
+    covered = GS_ProjectReceiver(slice, pos, uv, depth, face);
+    if (!covered)
+        return 1.0f;
+    float3 ray = slice.type == 2 ? _GSLightDirSpot[index].xyz : pos - slice.lightPos;
+    float3 dir = ray * rsqrt(max(dot(ray, ray), 1e-12f));
+    normal *= rsqrt(max(dot(normal, normal), 1e-12f));
+    float ndotl = saturate(dot(normal, -dir));
+    if (slice.type != 2)
+        texelSize *= depth;
+    float3 center = pos + normal * (_ShadowReceiverParams.x * texelSize * sqrt(saturate(1.0f - ndotl * ndotl)));
+    float bias = settings.z + _ShadowPcfParams.z * texelSize + _ShadowReceiverParams.y * clamp(depthStdDev, 0.0f, 0.25f);
+    float blocker;
+    float vis = GS_ReceiverTap(slice, center, bias, includeMeshDepth, blocker);
+    float radius = _ShadowPcfParams.x * texelSize;
+    if (_ShadowPcfParams.w < 0.5f || radius <= 1e-5f)
+        return vis;
+
+    float3 up = abs(dir.y) < 0.99f ? float3(0, 1, 0) : float3(1, 0, 0);
+    float3 tangent = normalize(cross(up, dir));
+    float3 bitangent = cross(dir, tangent);
+    float sn, cs;
+    sincos(GS_IGN(pixelCoord) * 6.28318530718f, sn, cs);
+    float3 diskX = cs * tangent + sn * bitangent;
+    float3 diskY = -sn * tangent + cs * bitangent;
+    // Project the disk along the incident ray onto the receiver's tangent plane.
+    float planeScale = smoothstep(0.05f, 0.25f, ndotl) / max(ndotl, 0.05f);
+    diskX += dir * (dot(diskX, normal) * planeScale);
+    diskY += dir * (dot(diskY, normal) * planeScale);
+
+    if (_ShadowReceiverParams.z >= 0.5f && settings.w > 1e-4f)
+    {
+        float blockerSum = 0.0f;
+        float weight = 0.0f;
+        [loop]
+        for (int j = 1; j < 9; ++j)
+        {
+            float2 offset = kGS_PcfOffsets9[j];
+            float occ = 1.0f - GS_ReceiverTap(slice, center + radius * (offset.x * diskX + offset.y * diskY),
+                bias, includeMeshDepth, blocker);
+            if (occ > 0.02f)
+            {
+                blockerSum += occ * blocker;
+                weight += occ;
+            }
+        }
+        float avg = blockerSum / max(weight, 1e-6f);
+        float separation = slice.type == 2 ? depth - avg : (length(center - slice.lightPos) - avg) / max(avg, 1e-4f);
+        radius = clamp(weight > 0.0f ? settings.w * separation : 0.0f, min(0.5f * texelSize, radius), radius);
+    }
+
+    int taps = _ShadowPcfParams.w < 1.5f ? 9 : 17;
+    [loop]
+    for (int k = 1; k < taps; ++k)
+    {
+        float2 offset = taps == 9 ? kGS_PcfOffsets9[min(k, 8)] : kGS_PcfOffsets17[k];
+        vis += GS_ReceiverTap(slice, center + radius * (offset.x * diskX + offset.y * diskY), bias, includeMeshDepth, blocker);
+    }
+    return vis / float(taps);
+}
+
+float GS_DirectionalVisibility(uint index, float3 pos, float3 normal, float depthStdDev, float2 pixelCoord,
+    bool includeMeshDepth)
+{
+    float4 params = _GSLightAttenParams[index];
+    bool covered = false;
+    float dist = dot(pos - _GSDirRefCamPos.xyz, _GSDirRefCamForward.xyz);
+    if (dist >= params.y)
+        return 1.0f;
+    float blendStart = params.x * (1.0f - saturate(params.w));
+    float vis = 1.0f;
+    if (dist < params.x)
+    {
+        vis = GS_FilterLightSlice(index, 0, pos, normal, depthStdDev, pixelCoord, includeMeshDepth, covered);
+    }
+    if (!covered || dist > blendStart)
+    {
+        bool farCovered;
+        float farVis = GS_FilterLightSlice(index, 1, pos, normal, depthStdDev, pixelCoord, includeMeshDepth, farCovered);
+        if (!covered)
+            vis = farVis;
+        else if (farCovered)
+            vis = lerp(vis, farVis, smoothstep(blendStart, params.x, dist));
+    }
+    return lerp(vis, 1.0f, smoothstep(params.y * clamp(params.z, 0.0f, 0.9999f), params.y, dist));
+}
+
+float GS_EvaluateLight(uint index, float3 pos, float3 normal, float depthStdDev, float2 pixelCoord,
+    bool includeMeshDepth, out float attenuation)
+{
+    int type = int(_GSLightPosType[index].w);
+    float4 params = _GSLightAttenParams[index];
+    attenuation = 1.0f;
+    float vis = 1.0f;
+    if (type == 2)
+        vis = GS_DirectionalVisibility(index, pos, normal, depthStdDev, pixelCoord, includeMeshDepth);
+    else
+    {
+        float3 ray = pos - _GSLightPosType[index].xyz;
+        float distSq = dot(ray, ray);
+        if (params.x > 0.0f)
+        {
+            float rangeFraction = distSq * params.x;
+            float window = saturate(1.0f - rangeFraction * rangeFraction);
+            attenuation = window * window / (distSq + max(params.y, 1e-4f));
+        }
+        if (type == 1)
+        {
+            float cosine = dot(ray * rsqrt(max(distSq, 1e-12f)), _GSLightDirSpot[index].xyz);
+            float cone = saturate((cosine - params.w) / max(params.z - params.w, 1e-6f));
+            attenuation *= cone * cone * (3.0f - 2.0f * cone);
+        }
+        if (attenuation > 0.0f)
+        {
+            bool covered;
+            vis = GS_FilterLightSlice(index, 0, pos, normal, depthStdDev, pixelCoord, includeMeshDepth, covered);
+            if (type == 0)
+                vis = lerp(vis, 1.0f, smoothstep(params.w * clamp(params.z, 0.0f, 0.9999f), params.w, GS_GetLightFaceDepth(ray)));
+        }
+    }
+    return vis;
+}
+
+float4 GS_EvaluateMultiLightReceiver(float3 worldPos, float3 worldNormal, float depthStdDev, float2 pixelCoord)
+{
+    float4 mask = float4(0, 0, 0, 1);
+    [loop]
+    for (uint i = 0u; i < min(_GSMultiLightCount, (uint)GS_MAX_SHADOW_LIGHTS); ++i)
+    {
+        float atten;
+        float vis = GS_EvaluateLight(i, worldPos, worldNormal, depthStdDev, pixelCoord, true, atten);
+        float4 color = _GSLightColorStrength[i];
+        if (_GSLightSliceInfo[i].w < 0.5f)
+            mask.rgb += color.rgb * (atten * vis);
+        else
+            mask.a *= lerp(1.0f, vis, saturate(color.a * saturate(atten)));
+    }
+    return mask;
+}
+
+float SampleGaussianSplatOnlyLightShadow(uint lightIndex, float3 worldPos, float3 worldNormal, float2 pixelCoord)
+{
+    if (_ShadowEnabled == 0u || lightIndex >= min(_GSMultiLightCount, (uint)GS_MAX_SHADOW_LIGHTS))
+        return 1.0f;
+    if (_GSLightSliceInfo[lightIndex].x < 0.0f)
+        return 1.0f;
+    float atten;
+    return GS_EvaluateLight(lightIndex, worldPos, worldNormal, 0.0f, pixelCoord, false, atten);
+}
+
+float GS_EvaluateMultiLightMeshReceive(float3 worldPos, float3 worldNormal, float2 pixelCoord)
+{
+    float weightedVis = 0.0f;
+    float weightSum = 0.0f;
+    [loop]
+    for (uint i = 0u; i < min(_GSMultiLightCount, (uint)GS_MAX_SHADOW_LIGHTS); ++i)
+    {
+        if (_GSLightSliceInfo[i].x < 0.0f)
+            continue;
+        float atten;
+        float vis = GS_EvaluateLight(i, worldPos, worldNormal, 0.0f, pixelCoord, false, atten);
+        float4 color = _GSLightColorStrength[i];
+        float luma = dot(color.rgb, float3(0.2126f, 0.7152f, 0.0722f));
+        float weight = max((luma > 0.0f ? luma : color.a) * atten, 0.0f);
+        weightedVis += weight * vis;
+        weightSum += weight;
+    }
+    return weightSum > 1e-5f ? saturate(weightedVis / weightSum) : 1.0f;
 }
 
 #endif // GAUSSIAN_SHADOW_COMMON_HLSL
