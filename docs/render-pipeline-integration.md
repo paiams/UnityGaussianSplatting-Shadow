@@ -3,14 +3,12 @@
 ### Which Unity render pipelines are supported?
 
 "All of them" is a simple answer. URP and HDRP require Unity 6 or later. More details:
-- I am mostly developing and testing with the built-in render pipeline (BiRP). This one does not need any extra setup;
-  just have `GaussianSplatRenderer` components.
-- URP: add `GaussianSplatURPFeature` to the URP renderer settings.
+- BiRP (Built-in Render Pipeline): no extra renderer setup is required; just add `GaussianSplatRenderer` components (and optionally a `GaussianSplatShadowRenderer` for point-light shadows).
+- URP (URP 17 on Unity 6): add `GaussianSplatURPFeature` to the URP renderer settings.
   - Render Graph "Compatibility Mode" in URP settings must be turned off!
-  - For XR, use OpenXR's **Multi-Pass** render mode!
-- HDRP: add CustomPass volume object and a `GaussianSplatHDRPPass` entry to it. It can be setup to render before transparencies,
-  or after postprocess. Doing it after postprocess often produces better results, since before transparencies does not play well
-  with HDRP auto-exposure thingamabobs.
+  - For XR, use OpenXR's **Multi-Pass** render mode (single-pass instanced depth sampling is also handled in the shadow pass).
+- HDRP (HDRP 14 / 17): add a Custom Pass Volume object and a `GaussianSplatHDRPPass` entry to it.
+  - When using point-light shadows (`GaussianSplatShadowRenderer`), set the Injection Point to **BeforeTransparent**. Without shadows, `AfterPostProcess` can also be used to avoid HDRP auto-exposure interaction.
 
 Note that the project requires DX12 or Vulkan on Windows, i.e. **DX11 will not work**. Go to player settings graphics APIs
 section and change Windows to use DX12.
@@ -22,10 +20,12 @@ This means you _can_ have opaque objects inside the "gaussian scene", and the sp
 
 However gaussians will not interact quite properly with regular semitransparent 3D objects in the scene.
 
-### Are gaussians affected by lighting?
+### Are gaussians affected by lighting and shadows?
 
-No. No lights, shadows, reflection probes, lightmaps, skybox, any of that stuff.
+- **Point-light shadows (this fork):** Yes. Adding a `GaussianSplatShadowRenderer` linked to a Unity Point Light enables deterministic Compute Tile QTSM volumetric shadows (or the `StochasticDepth` fallback) across **BiRP, URP 17, and HDRP 14/17**, including bidirectional Unity mesh shadows (meshes casting shadows onto splats, and splats casting shadows onto meshes via `enableMeshShadowReceiving`).
+- **Other Unity lighting:** Reflection probes, lightmaps, directional/spot light shading, and skybox lighting are still not applied directly to splats.
 
-### Known issues where things do not work
+### Known issues and caveats
 
-- Any kind of MSAA anti-aliasing usage does not work.
+- **MSAA:** The shadow pipeline supports closest-sample MSAA depth resolve in URP/HDRP and MSAA soft-depth in BiRP, though upstream splat rendering itself is primarily tested without MSAA.
+- **Graphics APIs:** Direct3D 11 and OpenGL Core do not render splats because upstream v2.0.0 splat sorting/rendering requires Shader Model 6.0 wave operations (`Direct3D 12`, `Vulkan`, or `Metal` is required).
