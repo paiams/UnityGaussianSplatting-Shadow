@@ -224,7 +224,8 @@ namespace GaussianSplatting.Editor
             light.shadows = LightShadows.Soft;
             light.range = extracted.Range > 0f ? extracted.Range : Mathf.Max(0.01f, bounds.size.magnitude);
             light.spotAngle = extracted.SpotAngle > 0f ? Mathf.Clamp(extracted.SpotAngle, 1f, 179f) : 45f;
-            GSProbeHdrpAdapter.ApplyLightIntensity(light, extracted.Type, extracted.RelativeIntensity * intensityMultiplier, extracted.LinearColor);
+            float multiplier = float.IsFinite(intensityMultiplier) ? Mathf.Max(0f, intensityMultiplier) : 0f;
+            GSProbeHdrpAdapter.ApplyLightIntensity(light, extracted.Type, extracted.RelativeIntensity * multiplier, extracted.LinearColor);
             return light;
         }
 
@@ -240,6 +241,8 @@ namespace GaussianSplatting.Editor
                     Undo.DestroyObjectImmediate(child.gameObject);
                 else if (!settings.bakeLightProbeGroup && child.name == RigPrefix + " Light Probe Group" &&
                          child.TryGetComponent<LightProbeGroup>(out _))
+                    Undo.DestroyObjectImmediate(child.gameObject);
+                else if (!settings.applyAmbientLighting && child.name == GSProbeHdrpAdapter.AmbientSkyName)
                     Undo.DestroyObjectImmediate(child.gameObject);
             }
         }

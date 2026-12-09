@@ -229,7 +229,10 @@ namespace GaussianSplatting.Editor
                 light.BakeMode = (Shadow.ShadowLightBakeMode)EditorGUILayout.EnumPopup("Shadow Bake Mode", light.BakeMode);
                 light.RelativeIntensity = Mathf.Max(0f, EditorGUILayout.FloatField("Relative Intensity", light.RelativeIntensity));
                 light.ShadowStrength = EditorGUILayout.Slider("Shadow Strength", light.ShadowStrength, 0f, 1f);
-                light.LinearColor = EditorGUILayout.ColorField(new GUIContent("Linear Color"), light.LinearColor, true, false, true);
+                using var colorChange = new EditorGUI.ChangeCheckScope();
+                var lightColor = EditorGUILayout.ColorField(new GUIContent("Color"), light.LinearColor.gamma, true, false, true);
+                if (colorChange.changed)
+                    light.LinearColor = lightColor.linear;
             }
         }
 
@@ -252,16 +255,7 @@ namespace GaussianSplatting.Editor
                 m_Capture = GSCubemapCapture.Capture(m_Sources, m_Settings, out m_Error);
                 if (m_Capture == null) return false;
                 EditorUtility.DisplayProgressBar(titleContent.text, "Inferring lights…", 0.75f);
-                // Keep preview intensities relative so Apply can use the current multiplier once.
-                m_Inference = GSLightInference.Infer(m_Capture, new GSExtractionSettings
-                {
-                    allowDirectionalLight = m_Settings.allowDirectionalLight,
-                    maxPointLights = m_Settings.maxPointLights,
-                    maxSpotLights = m_Settings.maxSpotLights,
-                    lightRole = m_Settings.lightRole,
-                    bakeMode = m_Settings.bakeMode,
-                    shadowStrength = m_Settings.shadowStrength
-                });
+                m_Inference = GSLightInference.Infer(m_Capture, m_Settings);
                 return true;
             }
             catch (Exception e)

@@ -11,6 +11,8 @@ namespace GaussianSplatting.Editor
 {
     public static class GSProbeHdrpAdapter
     {
+        internal const string AmbientSkyName = "GS Ambient Sky";
+
         public static bool IsHdrpActive()
         {
 #if GS_ENABLE_HDRP
@@ -43,7 +45,11 @@ namespace GaussianSplatting.Editor
         public static void ApplyLightIntensity(Light light, LightType type, float relativeIntensity, Color linearColor)
         {
             Undo.RecordObject(light, "Set extracted light intensity");
-            light.color = linearColor;
+            light.color = new Color(
+                Mathf.LinearToGammaSpace(Mathf.Max(0f, linearColor.r)),
+                Mathf.LinearToGammaSpace(Mathf.Max(0f, linearColor.g)),
+                Mathf.LinearToGammaSpace(Mathf.Max(0f, linearColor.b)),
+                1f);
             float intensity = Mathf.Max(0.01f, relativeIntensity);
 #if GS_ENABLE_HDRP
             if (IsHdrpActive())
@@ -73,7 +79,7 @@ namespace GaussianSplatting.Editor
         {
 #if GS_ENABLE_HDRP
             if (!IsHdrpActive()) return null;
-            var obj = GSProbeBake.Child(rigRoot, "GS Ambient Sky");
+            var obj = GSProbeBake.Child(rigRoot, AmbientSkyName);
             var volume = GSProbeBake.GetOrAdd<Volume>(obj);
             Undo.RecordObject(volume, "Apply HDRI sky");
             volume.isGlobal = true;

@@ -643,7 +643,7 @@ namespace GaussianSplatting.Editor
                 Type = type, Position = source.Position,
                 Direction = type == LightType.Directional ? -source.Bearing : Vector3.down,
                 LinearColor = new Color(tint.x, tint.y, tint.z, 1f),
-                RelativeIntensity = intensity * Positive(settings.intensityMultiplier),
+                RelativeIntensity = intensity,
                 Range = type == LightType.Directional ? 0f : Mathf.Max(1f, 0.8f * scale),
                 SpotAngle = type == LightType.Spot ? 60f : 0f,
                 Confidence = source.Confidence, ClippedSource = clipped, Accepted = true,
