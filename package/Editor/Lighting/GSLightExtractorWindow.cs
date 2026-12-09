@@ -230,7 +230,7 @@ namespace GaussianSplatting.Editor
                 light.RelativeIntensity = Mathf.Max(0f, EditorGUILayout.FloatField("Relative Intensity", light.RelativeIntensity));
                 light.ShadowStrength = EditorGUILayout.Slider("Shadow Strength", light.ShadowStrength, 0f, 1f);
                 using var colorChange = new EditorGUI.ChangeCheckScope();
-                var lightColor = EditorGUILayout.ColorField(new GUIContent("Color"), light.LinearColor.gamma, true, false, true);
+                var lightColor = EditorGUILayout.ColorField(new GUIContent("Color"), light.LinearColor.gamma, true, false, false);
                 if (colorChange.changed)
                     light.LinearColor = lightColor.linear;
             }
