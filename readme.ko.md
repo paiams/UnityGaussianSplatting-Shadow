@@ -88,6 +88,12 @@ https://github.com/paiams/UnityGaussianSplatting-Shadow.git?path=/package#v2.0.0
 3. 씬에 `GaussianSplatShadowRenderer`를 하나 추가합니다. 점 광원 하나만 사용하려면 `pointLight`에 할당합니다. 활성 스플랫 렌더러는 자동으로 수집됩니다.
 4. **URP:** 렌더러에 `GaussianSplatURPFeature`를 추가합니다. **HDRP:** Custom Pass Volume에 `GaussianSplatHDRPPass`를 추가하고 Injection Point를 **BeforeTransparent**로 설정합니다. **BiRP**에서는 카메라가 스플랫 렌더링 패스를 자동으로 실행합니다.
 
+### GS Light & Probe Auto-Extractor
+
+**Tools → Gaussian Splats → Light & Probe Auto-Extractor** 메뉴를 열거나, 로딩이 끝난 `GaussianSplatRenderer`에서 **Extract Lights & Probes...**를 클릭합니다. 표준 `.ply`, `.spz` 씬은 다시 학습할 필요가 없습니다. BiRP, URP, HDRP에서 스플랫만 따로 360° 큐브맵으로 캡처하고 GPU에서 수집한 밝은 스플랫 샘플을 묶어 광원을 찾습니다.
+
+플레이 영역을 지정한 뒤 **Analyze Scene**을 클릭해 추출된 광원을 검토합니다. **Apply to Scene**을 누르면 Unity 실시간 광원을 만들고 기본 역할인 `ShadowCatcher`로 `GaussianSplatShadowRenderer`에 추가합니다. Custom `ReflectionProbe`용 큐브맵은 에셋으로 저장됩니다. 다시 적용하면 생성된 리그가 갱신되고 직접 추가한 그림자 광원 항목은 유지됩니다. 환경광(HDRP에서는 HDRI Sky)과 Unity의 `LightProbeGroup` 베이크는 선택 사항입니다. 적용할 때마다 씬 변경 사항을 한 번에 실행 취소하거나 다시 실행할 수 있습니다. 가져온 큐브맵은 다시 실행할 때 참조를 복원할 수 있도록 출력 폴더에 남습니다.
+
 ### 다중 광원 설정
 
 기본 QTSM 백엔드에서는 렌더러 하나가 **점 광원 2개**(각 6면), **방향 광원 1개**(카메라에 맞춘 캐스케이드 2개), **스폿 광원 4개**(각 1슬라이스)까지 처리합니다. 기본값인 `LightDiscoveryMode.Manual`에서는 우선순위가 높은 광원부터 `shadowLights`에 추가합니다. 목록을 비우면 기존 단일 점 광원 설정을 사용합니다. `AutoSceneLights`를 선택하면 씬에서 그림자를 켰고 강도가 0보다 큰 활성 광원을 찾습니다. 방향 광원을 먼저 선택하고 나머지는 카메라와 가까운 순서로 선택합니다.
