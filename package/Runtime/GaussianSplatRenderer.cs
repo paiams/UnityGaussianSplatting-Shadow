@@ -182,6 +182,8 @@ namespace GaussianSplatting.Runtime
         internal void SetShadowDisabledGlobals(CommandBuffer cmd)
         {
             cmd.SetGlobalInteger(GaussianSplatRenderer.Props.ShadowEnabled, 0);
+            cmd.SetGlobalInteger(GaussianSplatRenderer.Props.MultiLightMode, 0);
+            cmd.SetGlobalInteger(GaussianSplatRenderer.Props.MultiLightCount, 0);
             cmd.SetGlobalInteger(GaussianSplatRenderer.Props.UseGBufferDepth, 0);
             cmd.SetGlobalInteger(GaussianSplatRenderer.Props.SplatAlreadyLit, 0);
             SetActiveShadowCubemap(null);
@@ -626,7 +628,7 @@ namespace GaussianSplatting.Runtime
                 {
                     if (shadow.enableMeshShadowCasting)
                         cmd.SetViewProjectionMatrices(view, projection);
-                });
+                }, referenceCamera: cam);
             if (deferred)
             {
                 shadow.BindShadowMaps(cmd);
@@ -710,11 +712,12 @@ namespace GaussianSplatting.Runtime
             bool maskOk = false;
             if (deferred)
             {
-                cmd.GetTemporaryRT(s_ShadowMaskRT, maskSize.x, maskSize.y, 0, FilterMode.Point, GraphicsFormat.R16_SFloat);
+                var maskFormat = shadow.ShadowMaskFormat;
+                cmd.GetTemporaryRT(s_ShadowMaskRT, maskSize.x, maskSize.y, 0, FilterMode.Point, maskFormat);
                 if (denoise)
-                    cmd.GetTemporaryRT(s_ShadowMaskTempRT, maskSize.x, maskSize.y, 0, FilterMode.Point, GraphicsFormat.R16_SFloat);
+                    cmd.GetTemporaryRT(s_ShadowMaskTempRT, maskSize.x, maskSize.y, 0, FilterMode.Point, maskFormat);
                 if (halfRes)
-                    cmd.GetTemporaryRT(s_FullResShadowMaskRT, size.x, size.y, 0, FilterMode.Point, GraphicsFormat.R16_SFloat);
+                    cmd.GetTemporaryRT(s_FullResShadowMaskRT, size.x, size.y, 0, FilterMode.Point, maskFormat);
                 maskOk = shadow.DispatchDeferredShadowMask(cmd, cam, view, gpuProjection, splatDepthRT, s_ShadowMaskRT,
                     denoise ? s_ShadowMaskTempRT : s_ShadowMaskRT, halfRes ? s_FullResShadowMaskRT : s_ShadowMaskRT,
                     Vector2.one, size, Vector2.one, maskSize);
@@ -830,6 +833,8 @@ namespace GaussianSplatting.Runtime
             public static readonly int ShadowCubemap = Shader.PropertyToID("_ShadowCubemap");
             public static readonly int SplatOnlyShadowCubemap = Shader.PropertyToID("_SplatOnlyShadowCubemap");
             public static readonly int ShadowEnabled = Shader.PropertyToID("_ShadowEnabled");
+            public static readonly int MultiLightMode = Shader.PropertyToID("_GSMultiLightMode");
+            public static readonly int MultiLightCount = Shader.PropertyToID("_GSMultiLightCount");
             public static readonly int GaussianDepthRT = Shader.PropertyToID("_GaussianDepthRT");
             public static readonly int UseGBufferDepth = Shader.PropertyToID("_GSUseGBufferDepth");
             public static readonly int CameraDepthTexture = Shader.PropertyToID("_GSCameraDepthTexture");

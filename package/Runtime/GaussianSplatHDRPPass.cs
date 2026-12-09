@@ -19,6 +19,7 @@ namespace GaussianSplatting.Runtime
         static readonly FieldInfo s_XrViewConstants = InitXrViewConstants();
         RTHandle m_RenderTarget, m_DepthTarget, m_GBufferDepthTarget, m_ResolvedDepthRT, m_PrivateDepthRT, m_LitRenderTarget;
         RTHandle m_ShadowMaskRT, m_ShadowTempRT, m_ShadowMaskHalfRT, m_ShadowTempHalfRT;
+        GraphicsFormat m_ShadowMaskFormat;
         GaussianSplatTemporalAccumulator m_Temporal;
         Material m_ResolveDepthFallbackMat;
         readonly RenderTargetIdentifier[] m_MrtTargets = new RenderTargetIdentifier[2];
@@ -104,7 +105,7 @@ namespace GaussianSplatting.Runtime
                 {
                     if (shadow.enableMeshShadowCasting)
                         cmd.SetViewProjectionMatrices(cam.worldToCameraMatrix, cam.projectionMatrix);
-                });
+                }, referenceCamera: cam);
             if (deferred)
             {
                 shadow.BindShadowMaps(cmd);
@@ -151,16 +152,22 @@ namespace GaussianSplatting.Runtime
             if (deferred)
             {
                 splatDepth = m_GBufferDepthTarget ??= Allocate("_GaussianDepthRT", GraphicsFormat.R32G32B32A32_SFloat);
-                m_ShadowMaskRT ??= Allocate("_ShadowMaskRT", GraphicsFormat.R16_SFloat);
+                var maskFormat = shadow.ShadowMaskFormat;
+                if (maskFormat != m_ShadowMaskFormat)
+                {
+                    ReleaseShadowMasks();
+                    m_ShadowMaskFormat = maskFormat;
+                }
+                m_ShadowMaskRT ??= Allocate("_ShadowMaskRT", maskFormat);
                 if (shadow.halfResShadow)
                 {
-                    mask = m_ShadowMaskHalfRT ??= Allocate("_ShadowMaskHalfRT", GraphicsFormat.R16_SFloat, 0.5f);
-                    temp = m_ShadowTempHalfRT ??= Allocate("_ShadowMaskTempHalfRT", GraphicsFormat.R16_SFloat, 0.5f);
+                    mask = m_ShadowMaskHalfRT ??= Allocate("_ShadowMaskHalfRT", maskFormat, 0.5f);
+                    temp = m_ShadowTempHalfRT ??= Allocate("_ShadowMaskTempHalfRT", maskFormat, 0.5f);
                 }
                 else
                 {
                     mask = m_ShadowMaskRT;
-                    temp = m_ShadowTempRT ??= Allocate("_ShadowMaskTempRT", GraphicsFormat.R16_SFloat);
+                    temp = m_ShadowTempRT ??= Allocate("_ShadowMaskTempRT", maskFormat);
                 }
                 if (filter != StochasticTemporalFilter.None)
                     m_LitRenderTarget ??= Allocate("_GaussianLitSplatRT", GraphicsFormat.R16G16B16A16_SFloat);
@@ -295,21 +302,26 @@ namespace GaussianSplatting.Runtime
             xr.StartSinglePass(cmd);
         }
 
+        void ReleaseShadowMasks()
+        {
+            m_ShadowMaskRT?.Release();
+            m_ShadowTempRT?.Release();
+            m_ShadowMaskHalfRT?.Release();
+            m_ShadowTempHalfRT?.Release();
+            m_ShadowMaskRT = m_ShadowTempRT = m_ShadowMaskHalfRT = m_ShadowTempHalfRT = null;
+        }
+
         protected override void Cleanup()
         {
             m_RenderTarget?.Release();
             m_DepthTarget?.Release();
             m_GBufferDepthTarget?.Release();
-            m_ShadowMaskRT?.Release();
-            m_ShadowTempRT?.Release();
-            m_ShadowMaskHalfRT?.Release();
-            m_ShadowTempHalfRT?.Release();
+            ReleaseShadowMasks();
             m_ResolvedDepthRT?.Release();
             m_PrivateDepthRT?.Release();
             m_LitRenderTarget?.Release();
             m_PrivateDepthRT = m_LitRenderTarget = null;
             m_RenderTarget = m_DepthTarget = m_GBufferDepthTarget = m_ResolvedDepthRT = null;
-            m_ShadowMaskRT = m_ShadowTempRT = m_ShadowMaskHalfRT = m_ShadowTempHalfRT = null;
             m_Temporal?.Dispose();
             m_Temporal = null;
             if (m_ResolveDepthFallbackMat)

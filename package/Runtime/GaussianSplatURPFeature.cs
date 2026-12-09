@@ -106,7 +106,7 @@ namespace GaussianSplatting.Runtime
                                 if (shadow.enableMeshShadowCasting)
                                     cmd.SetViewProjectionMatrices(data.CameraData.GetViewMatrix(0), data.CameraData.GetProjectionMatrix(0));
                                 data.CameraData.xr.StartSinglePass(cmd);
-                            });
+                            }, referenceCamera: data.CameraData.camera);
                         if (valid)
                         {
                             shadow.BindShadowMaps(cmd);
@@ -191,7 +191,7 @@ namespace GaussianSplatting.Runtime
                     rtDesc.graphicsFormat = GraphicsFormat.R32G32B32A32_SFloat;
                     passData.GaussianDepthRT = UniversalRenderer.CreateRenderGraphTexture(renderGraph, rtDesc, "_GaussianDepthRT", false);
                     builder.UseTexture(passData.GaussianDepthRT, AccessFlags.ReadWrite);
-                    rtDesc.graphicsFormat = GraphicsFormat.R16_SFloat;
+                    rtDesc.graphicsFormat = activeShadowRenderer.ShadowMaskFormat;
                     if (activeShadowRenderer.halfResShadow)
                     {
                         passData.FullResShadowMaskRT = UniversalRenderer.CreateRenderGraphTexture(renderGraph, rtDesc, "_FullResShadowMaskRT", false);
