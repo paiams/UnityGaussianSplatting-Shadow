@@ -593,11 +593,12 @@ float GS_DirectionalVisibility(uint index, float3 pos, float3 normal, float dept
 }
 
 float GS_EvaluateLight(uint index, float3 pos, float3 normal, float depthStdDev, float2 pixelCoord,
-    bool includeMeshDepth, out float attenuation)
+    bool includeMeshDepth, out float attenuation, out float catcherAtten)
 {
     int type = int(_GSLightPosType[index].w);
     float4 params = _GSLightAttenParams[index];
     attenuation = 1.0f;
+    catcherAtten = 1.0f;
     float vis = 1.0f;
     if (type == 2)
         vis = GS_DirectionalVisibility(index, pos, normal, depthStdDev, pixelCoord, includeMeshDepth);
@@ -609,13 +610,16 @@ float GS_EvaluateLight(uint index, float3 pos, float3 normal, float depthStdDev,
         {
             float rangeFraction = distSq * params.x;
             float window = saturate(1.0f - rangeFraction * rangeFraction);
-            attenuation = window * window / (distSq + max(params.y, 1e-4f));
+            catcherAtten = window * window;
+            attenuation = catcherAtten / (distSq + max(params.y, 1e-4f));
         }
         if (type == 1)
         {
             float cosine = dot(ray * rsqrt(max(distSq, 1e-12f)), _GSLightDirSpot[index].xyz);
             float cone = saturate((cosine - params.w) / max(params.z - params.w, 1e-6f));
-            attenuation *= cone * cone * (3.0f - 2.0f * cone);
+            float coneSmooth = cone * cone * (3.0f - 2.0f * cone);
+            attenuation *= coneSmooth;
+            catcherAtten *= coneSmooth;
         }
         if (attenuation > 0.0f)
         {
@@ -634,13 +638,13 @@ float4 GS_EvaluateMultiLightReceiver(float3 worldPos, float3 worldNormal, float 
     [loop]
     for (uint i = 0u; i < min(_GSMultiLightCount, (uint)GS_MAX_SHADOW_LIGHTS); ++i)
     {
-        float atten;
-        float vis = GS_EvaluateLight(i, worldPos, worldNormal, depthStdDev, pixelCoord, true, atten);
+        float atten, catcherAtten;
+        float vis = GS_EvaluateLight(i, worldPos, worldNormal, depthStdDev, pixelCoord, true, atten, catcherAtten);
         float4 color = _GSLightColorStrength[i];
         if (_GSLightSliceInfo[i].w < 0.5f)
             mask.rgb += color.rgb * (atten * vis);
         else
-            mask.a *= lerp(1.0f, vis, saturate(color.a * saturate(atten)));
+            mask.a *= lerp(1.0f, vis, saturate(color.a * catcherAtten));
     }
     return mask;
 }
@@ -651,8 +655,8 @@ float SampleGaussianSplatOnlyLightShadow(uint lightIndex, float3 worldPos, float
         return 1.0f;
     if (_GSLightSliceInfo[lightIndex].x < 0.0f)
         return 1.0f;
-    float atten;
-    return GS_EvaluateLight(lightIndex, worldPos, worldNormal, 0.0f, pixelCoord, false, atten);
+    float atten, catcherAtten;
+    return GS_EvaluateLight(lightIndex, worldPos, worldNormal, 0.0f, pixelCoord, false, atten, catcherAtten);
 }
 
 float GS_EvaluateMultiLightMeshReceive(float3 worldPos, float3 worldNormal, float2 pixelCoord)
@@ -664,8 +668,8 @@ float GS_EvaluateMultiLightMeshReceive(float3 worldPos, float3 worldNormal, floa
     {
         if (_GSLightSliceInfo[i].x < 0.0f)
             continue;
-        float atten;
-        float vis = GS_EvaluateLight(i, worldPos, worldNormal, 0.0f, pixelCoord, false, atten);
+        float atten, catcherAtten;
+        float vis = GS_EvaluateLight(i, worldPos, worldNormal, 0.0f, pixelCoord, false, atten, catcherAtten);
         float4 color = _GSLightColorStrength[i];
         float luma = dot(color.rgb, float3(0.2126f, 0.7152f, 0.0722f));
         float weight = max((luma > 0.0f ? luma : color.a) * atten, 0.0f);
