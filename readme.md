@@ -88,6 +88,12 @@ https://github.com/paiams/UnityGaussianSplatting-Shadow.git?path=/package#v2.0.0
 3. Add one `GaussianSplatShadowRenderer` to the scene. For a single point light, assign it to `pointLight`. All active splat renderers are collected automatically.
 4. **URP:** Add `GaussianSplatURPFeature` to your URP Renderer. **HDRP:** Add `GaussianSplatHDRPPass` to a Custom Pass Volume with Injection Point set to **BeforeTransparent**. In **BiRP**, the camera runs the splat passes automatically.
 
+### GS Light & Probe Auto-Extractor
+
+Open **Tools → Gaussian Splats → Light & Probe Auto-Extractor** or click **Extract Lights & Probes...** on a loaded `GaussianSplatRenderer`. Standard `.ply` and `.spz` scenes need no retraining. The tool captures standalone 360° splat cubemaps in BiRP, URP, or HDRP and clusters bright splat samples collected on the GPU.
+
+Set the playable bounds, click **Analyze Scene**, and review the inferred lights before applying. **Apply to Scene** creates realtime Unity lights, adds them to `GaussianSplatShadowRenderer` as `ShadowCatcher` by default, and writes persistent Custom `ReflectionProbe` cubemaps. Applying again updates the generated rig and preserves hand-authored shadow entries. Ambient lighting (HDRI Sky in HDRP) and native `LightProbeGroup` baking are opt-in. Each Apply is a single scene Undo/Redo step. Imported cubemaps stay in the output folder so Redo can restore their references.
+
 ### Multi-light setup
 
 With the default QTSM backend, one renderer supports up to **2 Point Lights** (6 faces each), **1 Directional Light** (2 camera-fitted cascades), and **4 Spot Lights** (1 slice each). In `LightDiscoveryMode.Manual` (default), add lights to `shadowLights` in priority order. An empty list uses the legacy single-point setup. Select `AutoSceneLights` to discover active, enabled lights with shadows enabled and positive intensity. Directional lights take priority, then local lights nearest the camera.

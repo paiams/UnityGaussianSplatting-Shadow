@@ -32,6 +32,12 @@ Both use `ShadowLightBakeMode.FullBidirectionalQtsm` by default. The renderer ca
 
 Enable `enableMeshShadowReceiving` for meshes to receive splat shadows. The built-in multi-light receiver pass aggregates splat transmittance with `GS_EvaluateMultiLightMeshReceive` (and custom shaders can sample individual lights via `SampleGaussianSplatOnlyLightShadow`). Reflection probes, lightmaps and skybox lighting do not directly shade splats.
 
+### GS Light & Probe Auto-Extractor
+
+Open **Tools → Gaussian Splats → Light & Probe Auto-Extractor** or use **Extract Lights & Probes...** on `GaussianSplatRenderer`. Standalone 360° splat cubemap capture and clustering of GPU-collected bright splats work across BiRP, URP, and HDRP with standard `.ply` and `.spz` data and no retraining.
+
+After reviewing the analysis, Apply creates realtime Unity lights and registers them with `GaussianSplatShadowRenderer` in Manual QTSM mode. The default `ShadowCatcher` role preserves the captured splat lighting while adding shadows. Custom `ReflectionProbe` cubemaps are saved as assets for mesh reflections. Ambient lighting (HDRI Sky in HDRP) and Unity's native `LightProbeGroup` bake are opt-in. Each Apply groups scene changes into a single Undo/Redo step and retains imported assets for Redo.
+
 ### Known issues and caveats
 
 - **MSAA:** The shadow pipeline supports closest-sample MSAA depth resolve in URP/HDRP and MSAA soft-depth in BiRP, though upstream splat rendering itself is primarily tested without MSAA.

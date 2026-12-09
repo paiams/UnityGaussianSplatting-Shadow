@@ -97,6 +97,7 @@ namespace GaussianSplatting.Editor
                     int coefficients = (gs.sourceSHDegree + 1) * (gs.sourceSHDegree + 1) - 1;
                     int stride = 28 + GaussianUtils.GetSHDataSize(coefficients);
                     EditorGUILayout.LabelField("Splat Data", $"{stride} bytes/splat ({(long)stride * gs.splatCount / (1024.0 * 1024):N1} MiB)");
+                    if (GUILayout.Button("Extract Lights & Probes...")) GSLightExtractorWindow.Open(gs);
                 }
             }
             // Keep requesting a repaint until the completed state has replaced "Loading...".

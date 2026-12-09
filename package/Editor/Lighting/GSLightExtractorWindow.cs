@@ -1,0 +1,296 @@
+// SPDX-License-Identifier: MIT
+using System;
+using System.Collections.Generic;
+using GaussianSplatting.Runtime;
+using UnityEditor;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+using Shadow = GaussianSplatting.Runtime.GaussianSplatShadowRenderer;
+
+namespace GaussianSplatting.Editor
+{
+    public sealed class GSLightExtractorWindow : EditorWindow
+    {
+        static readonly string[] LightTypeNames = { "Directional", "Point", "Spot" };
+        static readonly int[] LightTypes = { (int)LightType.Directional, (int)LightType.Point, (int)LightType.Spot };
+        static readonly string[] ReflectionSizeNames = { "64", "128", "256", "512" };
+        static readonly int[] ReflectionSizes = { 64, 128, 256, 512 };
+
+        [SerializeField] List<GaussianSplatRenderer> m_Sources = new();
+        [SerializeField] Shadow m_Target;
+        [SerializeField] GSExtractionSettings m_Settings = new();
+        GSCaptureBundle m_Capture;
+        GSInferenceResult m_Inference;
+        GSLightRigApplyResult m_Applied;
+        Vector2 m_Scroll;
+        string m_Error;
+
+        [MenuItem("Tools/Gaussian Splats/Light & Probe Auto-Extractor")]
+        static void OpenFromMenu() => Open();
+
+        public static void Open(GaussianSplatRenderer initialRenderer = null)
+        {
+            var window = GetWindow<GSLightExtractorWindow>("Light & Probe Auto-Extractor");
+            window.minSize = new Vector2(340f, 320f);
+            if (initialRenderer)
+            {
+                window.m_Sources.Clear();
+                window.m_Sources.Add(initialRenderer);
+                if (window.m_Target && window.m_Target.gameObject.scene != initialRenderer.gameObject.scene)
+                    window.m_Target = null;
+                window.InvalidateAnalysis();
+            }
+            else if (window.m_Sources.Count == 0)
+                window.SelectActiveSceneSources();
+            window.Show();
+        }
+
+        void OnEnable()
+        {
+            SceneView.duringSceneGui += DrawPlayableBounds;
+            SceneView.RepaintAll();
+        }
+
+        void OnDisable()
+        {
+            SceneView.duringSceneGui -= DrawPlayableBounds;
+            SceneView.RepaintAll();
+        }
+
+        static bool IsReady(GaussianSplatRenderer source) =>
+            source && source.isActiveAndEnabled && !source.isLoading && source.HasValidRenderSetup && source.gameObject.scene.isLoaded;
+
+        void SelectActiveSceneSources()
+        {
+            var scene = SceneManager.GetActiveScene();
+            m_Sources.Clear();
+            foreach (var source in FindObjectsByType<GaussianSplatRenderer>(FindObjectsSortMode.InstanceID))
+                if (IsReady(source) && source.gameObject.scene == scene)
+                    m_Sources.Add(source);
+            if (m_Target && m_Target.gameObject.scene != scene)
+                m_Target = null;
+            InvalidateAnalysis();
+        }
+
+        void InvalidateAnalysis()
+        {
+            m_Capture = null;
+            m_Inference = null;
+            m_Applied = null;
+            m_Error = null;
+            SceneView.RepaintAll();
+        }
+
+        void OnGUI()
+        {
+            m_Scroll = EditorGUILayout.BeginScrollView(m_Scroll);
+            using (new EditorGUI.DisabledScope(EditorApplication.isPlayingOrWillChangePlaymode))
+            {
+                DrawSources();
+                DrawCaptureSettings();
+                DrawOutputSettings();
+
+                var first = m_Sources.Find(source => source);
+                bool ready = first && m_Sources.TrueForAll(source =>
+                    !source || (IsReady(source) && source.gameObject.scene == first.gameObject.scene)) &&
+                    (!m_Target || m_Target.gameObject.scene == first.gameObject.scene);
+                if (!ready)
+                    EditorGUILayout.HelpBox("Select ready splat renderers and an optional shadow renderer from one loaded scene.", MessageType.Info);
+
+                EditorGUILayout.Space();
+                using (new EditorGUI.DisabledScope(!ready))
+                {
+                    if (GUILayout.Button("Analyze Scene")) Analyze();
+                    if (GUILayout.Button("One-Click Analyze & Apply") && Analyze()) Apply();
+                }
+
+                if (m_Inference != null)
+                {
+                    DrawPreview();
+                    bool stale = ready && m_Capture.SourceRevisionHash != CurrentSourceRevisionHash();
+                    using (new EditorGUI.DisabledScope(!ready || stale))
+                    {
+                        if (GUILayout.Button("Apply to Scene")) Apply();
+                        if (m_Settings.bakeLightProbeGroup && GUILayout.Button("Apply & Bake Light Probes Now")) Apply(true);
+                    }
+                    if (stale)
+                        EditorGUILayout.HelpBox("A splat source was reloaded. Analyze the scene again before applying.", MessageType.Info);
+                }
+            }
+            if (!string.IsNullOrEmpty(m_Error))
+                EditorGUILayout.HelpBox(m_Error, MessageType.Error);
+            if (m_Applied != null)
+            {
+                EditorGUILayout.HelpBox($"Applied {m_Applied.CreatedLights.Count} lights and {m_Applied.ProbeResult.ReflectionProbeObjects.Count} reflection probes.", MessageType.Info);
+                foreach (var warning in m_Applied.Warnings)
+                    EditorGUILayout.HelpBox(warning, MessageType.Warning);
+            }
+            EditorGUILayout.EndScrollView();
+        }
+
+        void DrawSources()
+        {
+            EditorGUILayout.LabelField("Scene Sources", EditorStyles.boldLabel);
+            using (var changes = new EditorGUI.ChangeCheckScope())
+            {
+                int remove = -1;
+                for (int i = 0; i < m_Sources.Count; i++)
+                {
+                    using (new EditorGUILayout.HorizontalScope())
+                    {
+                        m_Sources[i] = (GaussianSplatRenderer)EditorGUILayout.ObjectField($"Splat Renderer {i + 1}",
+                            m_Sources[i], typeof(GaussianSplatRenderer), true);
+                        if (GUILayout.Button("Remove", GUILayout.ExpandWidth(false))) remove = i;
+                    }
+                }
+                if (remove >= 0)
+                {
+                    m_Sources.RemoveAt(remove);
+                    InvalidateAnalysis();
+                }
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    if (GUILayout.Button("Add Source")) m_Sources.Add(null);
+                    if (GUILayout.Button("Use Active Scene Sources")) SelectActiveSceneSources();
+                }
+                if (changes.changed) InvalidateAnalysis();
+            }
+            m_Target = (Shadow)EditorGUILayout.ObjectField(
+                new GUIContent("Shadow Renderer", "Optional. Uses an active shadow renderer in the source scene or creates one."),
+                m_Target, typeof(Shadow), true);
+        }
+
+        void DrawCaptureSettings()
+        {
+            EditorGUILayout.Space();
+            EditorGUILayout.LabelField("Capture & Light Inference", EditorStyles.boldLabel);
+            var s = m_Settings;
+            using var changes = new EditorGUI.ChangeCheckScope();
+            bool customBounds = EditorGUILayout.Toggle("Custom Playable Bounds", s.useCustomBounds);
+            if (customBounds && !s.useCustomBounds)
+                s.playableBounds = GSCubemapCapture.ComputeDefaultPlayableBounds(m_Sources);
+            s.useCustomBounds = customBounds;
+            if (customBounds)
+                s.playableBounds = EditorGUILayout.BoundsField("Playable Bounds", s.playableBounds);
+            if (GUILayout.Button("Auto-Fit Playable Bounds"))
+            {
+                s.playableBounds = GSCubemapCapture.ComputeDefaultPlayableBounds(m_Sources);
+                s.useCustomBounds = true;
+                InvalidateAnalysis();
+            }
+            s.samplePointCount = EditorGUILayout.IntSlider("Sample Points", s.samplePointCount, 2, 4);
+            s.verticalSampleOffset = EditorGUILayout.FloatField("Sample Height Offset", s.verticalSampleOffset);
+            s.cubemapResolution = EditorGUILayout.IntSlider("Capture Face Resolution", s.cubemapResolution, 64, 512);
+            s.allowDirectionalLight = EditorGUILayout.Toggle("Allow Directional Light", s.allowDirectionalLight);
+            s.maxPointLights = EditorGUILayout.IntSlider("Max Point Lights", s.maxPointLights, 0, 2);
+            s.maxSpotLights = EditorGUILayout.IntSlider("Max Spot Lights", s.maxSpotLights, 0, 4);
+            s.shadowStrength = EditorGUILayout.Slider("Default Shadow Strength", s.shadowStrength, 0f, 1f);
+            s.lightRole = (Shadow.ShadowLightRole)EditorGUILayout.EnumPopup("Default Shadow Role", s.lightRole);
+            s.bakeMode = (Shadow.ShadowLightBakeMode)EditorGUILayout.EnumPopup("Default Shadow Bake Mode", s.bakeMode);
+            if (changes.changed) InvalidateAnalysis();
+        }
+
+        void DrawOutputSettings()
+        {
+            EditorGUILayout.Space();
+            EditorGUILayout.LabelField("Scene Output", EditorStyles.boldLabel);
+            var s = m_Settings;
+            s.intensityMultiplier = Mathf.Max(0f, EditorGUILayout.FloatField("Intensity Multiplier", s.intensityMultiplier));
+            s.bakeReflectionProbes = EditorGUILayout.Toggle("Custom Reflection Probes", s.bakeReflectionProbes);
+            using (new EditorGUI.DisabledScope(!s.bakeReflectionProbes))
+                s.reflectionResolution = EditorGUILayout.IntPopup("Reflection Face Resolution", s.reflectionResolution,
+                    ReflectionSizeNames, ReflectionSizes);
+            s.applyAmbientLighting = EditorGUILayout.Toggle(
+                new GUIContent("Replace Ambient / HDRI Sky", "Opt in to replacing the scene ambient lighting or adding an HDRP HDRI Sky volume."),
+                s.applyAmbientLighting);
+            s.bakeLightProbeGroup = EditorGUILayout.Toggle(
+                new GUIContent("Create Light Probe Group", "Opt in to generating probe positions for a native Unity light probe bake."),
+                s.bakeLightProbeGroup);
+            using (new EditorGUI.DisabledScope(!s.bakeReflectionProbes && !s.applyAmbientLighting))
+                s.outputAssetFolder = EditorGUILayout.TextField("Output Asset Folder", s.outputAssetFolder);
+        }
+
+        void DrawPreview()
+        {
+            EditorGUILayout.Space();
+            EditorGUILayout.LabelField("Extracted Lights", EditorStyles.boldLabel);
+            EditorGUILayout.LabelField("Scene Classification",
+                $"{(m_Inference.IsOutdoor ? "Outdoor" : "Indoor")} ({m_Inference.OutdoorConfidence:P0} outdoor confidence)");
+            foreach (var warning in m_Inference.Warnings)
+                EditorGUILayout.HelpBox(warning, MessageType.Warning);
+
+            foreach (var light in m_Inference.Lights)
+            {
+                using var box = new EditorGUILayout.VerticalScope(EditorStyles.helpBox);
+                light.Accepted = EditorGUILayout.ToggleLeft($"{light.Label} ({light.Confidence:P0} confidence)", light.Accepted);
+                using var disabled = new EditorGUI.DisabledScope(!light.Accepted);
+                light.Type = (LightType)EditorGUILayout.IntPopup("Type", (int)light.Type, LightTypeNames, LightTypes);
+                light.Role = (Shadow.ShadowLightRole)EditorGUILayout.EnumPopup("Shadow Role", light.Role);
+                light.BakeMode = (Shadow.ShadowLightBakeMode)EditorGUILayout.EnumPopup("Shadow Bake Mode", light.BakeMode);
+                light.RelativeIntensity = Mathf.Max(0f, EditorGUILayout.FloatField("Relative Intensity", light.RelativeIntensity));
+                light.ShadowStrength = EditorGUILayout.Slider("Shadow Strength", light.ShadowStrength, 0f, 1f);
+                light.LinearColor = EditorGUILayout.ColorField(new GUIContent("Linear Color"), light.LinearColor, true, false, true);
+            }
+        }
+
+        int CurrentSourceRevisionHash()
+        {
+            int hash = 17;
+            var seen = new HashSet<GaussianSplatRenderer>();
+            foreach (var source in m_Sources)
+                if (IsReady(source) && seen.Add(source))
+                    hash = unchecked((hash * 31 + source.GetInstanceID()) * 31 + source.EditorSourceRevision);
+            return hash;
+        }
+
+        bool Analyze()
+        {
+            InvalidateAnalysis();
+            try
+            {
+                EditorUtility.DisplayProgressBar(titleContent.text, "Capturing splat radiance…", 0.25f);
+                m_Capture = GSCubemapCapture.Capture(m_Sources, m_Settings, out m_Error);
+                if (m_Capture == null) return false;
+                EditorUtility.DisplayProgressBar(titleContent.text, "Inferring lights…", 0.75f);
+                // Keep preview intensities relative so Apply can use the current multiplier once.
+                m_Inference = GSLightInference.Infer(m_Capture, new GSExtractionSettings
+                {
+                    allowDirectionalLight = m_Settings.allowDirectionalLight,
+                    maxPointLights = m_Settings.maxPointLights,
+                    maxSpotLights = m_Settings.maxSpotLights,
+                    lightRole = m_Settings.lightRole,
+                    bakeMode = m_Settings.bakeMode,
+                    shadowStrength = m_Settings.shadowStrength
+                });
+                return true;
+            }
+            catch (Exception e)
+            {
+                m_Error = e.Message;
+                return false;
+            }
+            finally { EditorUtility.ClearProgressBar(); }
+        }
+
+        void Apply(bool bakeNative = false)
+        {
+            m_Error = null;
+            m_Applied = null;
+            try
+            {
+                EditorUtility.DisplayProgressBar(titleContent.text, "Applying lights and importing probes…", 0.5f);
+                m_Applied = GSLightRig.Apply(m_Sources, m_Capture, m_Inference, m_Settings, m_Target, bakeNative);
+            }
+            catch (Exception e) { m_Error = e.Message; }
+            finally { EditorUtility.ClearProgressBar(); }
+        }
+
+        void DrawPlayableBounds(SceneView _)
+        {
+            if (Event.current.type != EventType.Repaint || !m_Sources.Exists(IsReady)) return;
+            var bounds = m_Settings.useCustomBounds ? m_Settings.playableBounds : GSCubemapCapture.ComputeDefaultPlayableBounds(m_Sources);
+            using (new Handles.DrawingScope(new Color(0.25f, 0.8f, 1f)))
+                Handles.DrawWireCube(bounds.center, bounds.size);
+        }
+    }
+}
