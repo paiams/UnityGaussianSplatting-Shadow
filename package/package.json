@@ -6,8 +6,8 @@
   "keywords": [ "unity" ],
   "license": "MIT",
   "name": "org.nesnausk.gaussian-splatting",
-  "repository": "github:aras-p/UnityGaussianSplatting",
+  "repository": "github:paiams/UnityGaussianSplatting-Shadow",
   "unity": "2022.3",
   "unityRelease": "7f1",
-  "version": "2.0.0"
+  "version": "2.0.0-shadow.1"
 }
