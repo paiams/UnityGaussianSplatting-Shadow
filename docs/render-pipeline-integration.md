@@ -30,7 +30,7 @@ Choose `ShadowLightRole.DynamicLit` to light the splats or `ShadowCatcher` to da
 
 Both use `ShadowLightBakeMode.FullBidirectionalQtsm` by default. The renderer caches splat transmittance and updates mesh depth independently when casters move. `maxDirtySlicesPerFrame` defaults to 6 for splat rebakes. For a light that only casts mesh shadows onto splats, choose `MeshToSplatOnly` and enable `enableMeshShadowCasting`. This skips that light’s splat bake and splat-cast shadows.
 
-Enable `enableMeshShadowReceiving` for meshes to receive splat shadows. The multi-light receiver samples splat transmittance with `SampleGaussianSplatOnlyLightShadow`. Reflection probes, lightmaps and skybox lighting do not directly shade splats.
+Enable `enableMeshShadowReceiving` for meshes to receive splat shadows. The built-in multi-light receiver pass aggregates splat transmittance with `GS_EvaluateMultiLightMeshReceive` (and custom shaders can sample individual lights via `SampleGaussianSplatOnlyLightShadow`). Reflection probes, lightmaps and skybox lighting do not directly shade splats.
 
 ### Known issues and caveats
 
