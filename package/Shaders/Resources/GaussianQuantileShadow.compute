@@ -60,6 +60,7 @@ float _ShadowAlphaCutoff;
 float _ShadowMinOpacity;
 float4 _ShadowCasterParams;
 uint _QtsmFaceIndex;
+uint _QtsmLinearDepthEncoding;
 uint _QtsmTilesX;
 uint _QtsmTilesY;
 uint _QtsmNumTiles;
@@ -150,11 +151,13 @@ bool QtsmTryProject(uint index, out QtsmProjectedSplat splat, out uint2 minTile,
         float fragCutoff = QtsmFragmentCutoff();
         if (source.opacity >= max(_ShadowMinOpacity, fragCutoff))
         {
+            float3 centerView = mul(_LightModelViewMatrix, float4(source.splatLocalPos, 1.0f)).xyz;
+            float linearDepth = -centerView.z;
             float4 centerClip = mul(_LightMVPMatrix, float4(source.splatLocalPos, 1.0f));
-            if (centerClip.w > 0.0001f && all(isfinite(centerClip)))
+            if (linearDepth > 0.0001f && centerClip.w > 0.0001f && all(isfinite(centerClip)) && all(isfinite(centerView)))
             {
                 splat.centerPx = (0.5f + 0.5f * (centerClip.xy / centerClip.w)) * _LightScreenParams.xy;
-                splat.t0 = centerClip.w;
+                splat.t0 = linearDepth;
                 splat.opacity = source.opacity;
                 splat.radiusSq = CalcShadowCutoffRadiusSq(source.opacity, fragCutoff);
                 if (splat.radiusSq > 0.0f)
@@ -523,7 +526,17 @@ void CSQtsmEvaluateFace(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID
             }
             totalTau = nextTau;
         }
-        meta = float4(log2(tMin), log2(tMax), min(totalTau, 65000.0f), 1.0f);
+        float2 depthMeta;
+        if (_QtsmLinearDepthEncoding != 0u)
+        {
+            float invSpan = rcp(max(_LightFarPlaneGS - _LightNearPlaneGS, 1e-4f));
+            depthMeta = saturate((float2(tMin, tMax) - _LightNearPlaneGS) * invSpan);
+        }
+        else
+        {
+            depthMeta = log2(float2(tMin, tMax));
+        }
+        meta = float4(depthMeta, min(totalTau, 65000.0f), 1.0f);
     }
 
     uint3 texel = uint3(id.xy, _QtsmFaceIndex);

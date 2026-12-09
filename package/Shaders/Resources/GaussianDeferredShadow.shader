@@ -232,40 +232,51 @@ float BilateralWeight(int2 px, float centerDepth, float depthSigma, float3 cente
     return weight * normalWeight;
 }
 
-float SampleDeferredGaussianShadow(int2 px, float2 depth, float alpha, float2 pixelCoord)
+float4 EmptyShadowMask()
 {
-    if (depth.x <= 0.0 || alpha <= 0.005 || _ShadowEnabled == 0u)
-        return 1.0;
+    return float4(_GSMultiLightMode == 0u ? 1.0 : 0.0, 0, 0, 1);
+}
+
+float4 SampleDeferredGaussianShadow(int2 px, float2 depth, float alpha, float2 pixelCoord)
+{
+    if (depth.x <= 0.0 || (_GSMultiLightMode == 0u && alpha <= 0.005) || _ShadowEnabled == 0u)
+        return EmptyShadowMask();
     float depthStdDev = sqrt(depth.y);
     float smoothEyeDepth = ReadSmoothGaussianDepth(px, depth.x, depthStdDev);
     float3 worldPos = ReconstructWorldPos(px, smoothEyeDepth);
     float3 normal = alpha >= 0.02 ? ReconstructGaussianNormal(px, depth.x, depthStdDev) : ReceiverViewDirection(worldPos);
+    if (_GSMultiLightMode != 0u)
+    {
+        float4 mask = GS_EvaluateMultiLightReceiver(worldPos, normal, depthStdDev, pixelCoord);
+        mask.a = lerp(1.0, mask.a, smoothstep(0.005, 0.05, alpha));
+        return mask;
+    }
     float vis = SampleGaussianPointShadowReceiverPlane(worldPos, normal, depthStdDev, pixelCoord);
-    return lerp(1.0, vis, smoothstep(0.005, 0.05, alpha));
+    return float4(lerp(1.0, vis, smoothstep(0.005, 0.05, alpha)), 0, 0, 1);
 }
 
-float DeferredShadow(v2f i) : SV_Target
+float4 DeferredShadow(v2f i) : SV_Target
 {
     int2 px = MaskToFullPixel(int2(i.vertex.xy));
     float4 moments = _GaussianDepthRT.Load(int3(px, 0));
     return SampleDeferredGaussianShadow(px, ReadGaussianDepth(moments), moments.a, i.vertex.xy);
 }
 
-float DenoiseATrous(int2 maskPx, int stepSize)
+float4 DenoiseATrous(int2 maskPx, int stepSize)
 {
     int2 px = MaskToFullPixel(maskPx);
     float4 moments = _GaussianDepthRT.Load(int3(px, 0));
     float2 depth = ReadGaussianDepth(moments);
     if (depth.x <= 0.0)
-        return 1.0;
-    float centerVis = _GSShadowSourceRT.Load(int3(maskPx, 0)).r;
+        return EmptyShadowMask();
+    float4 centerVis = _GSShadowSourceRT.Load(int3(maskPx, 0));
     if (moments.a < 0.02)
         return centerVis;
 
     float centerStdDev = sqrt(depth.y);
     float depthSigma = max(_GSShadowDenoiseParams.x, 1.5 * min(centerStdDev, 0.08));
     float3 normal = ReconstructGaussianNormal(px, depth.x, centerStdDev);
-    float sum = 4.0 * centerVis;
+    float4 sum = 4.0 * centerVis;
     float weightSum = 4.0;
     int2 viewportMax = int2(_GSShadowMaskScale.zw) - 1;
     [unroll]
@@ -279,30 +290,30 @@ float DenoiseATrous(int2 maskPx, int stepSize)
             int2 tap = clamp(maskPx + int2(x, y) * stepSize, 0, viewportMax);
             float spatialWeight = x == 0 || y == 0 ? 2.0 : 1.0;
             float weight = spatialWeight * BilateralWeight(MaskToFullPixel(tap), depth.x, depthSigma, normal);
-            sum += weight * _GSShadowSourceRT.Load(int3(tap, 0)).r;
+            sum += weight * _GSShadowSourceRT.Load(int3(tap, 0));
             weightSum += weight;
         }
     }
     return sum / weightSum;
 }
 
-float DenoiseATrous1(v2f i) : SV_Target
+float4 DenoiseATrous1(v2f i) : SV_Target
 {
     return DenoiseATrous(int2(i.vertex.xy), 1);
 }
 
-float DenoiseATrous2(v2f i) : SV_Target
+float4 DenoiseATrous2(v2f i) : SV_Target
 {
     return DenoiseATrous(int2(i.vertex.xy), 2);
 }
 
-float BilateralUpsample(v2f i) : SV_Target
+float4 BilateralUpsample(v2f i) : SV_Target
 {
     int2 px = int2(i.vertex.xy);
     float4 moments = _GaussianDepthRT.Load(int3(px, 0));
     float2 depth = ReadGaussianDepth(moments);
     if (depth.x <= 0.0)
-        return 1.0;
+        return EmptyShadowMask();
     if (moments.a < 0.02)
         return SampleDeferredGaussianShadow(px, depth, moments.a, i.vertex.xy);
 
@@ -313,7 +324,7 @@ float BilateralUpsample(v2f i) : SV_Target
     int2 basePx = int2(floor(maskPos));
     float2 fraction = frac(maskPos);
     int2 viewportMax = int2(_GSShadowMaskScale.zw) - 1;
-    float sum = 0.0;
+    float4 sum = 0.0;
     float weightSum = 0.0;
     [unroll]
     for (int y = 0; y <= 1; ++y)
@@ -324,7 +335,7 @@ float BilateralUpsample(v2f i) : SV_Target
             int2 tap = clamp(basePx + int2(x, y), 0, viewportMax);
             float2 spatialWeight = lerp(1.0 - fraction, fraction, float2(x, y));
             float weight = spatialWeight.x * spatialWeight.y * BilateralWeight(MaskToFullPixel(tap), depth.x, depthSigma, normal);
-            sum += weight * _GSShadowSourceRT.Load(int3(tap, 0)).r;
+            sum += weight * _GSShadowSourceRT.Load(int3(tap, 0));
             weightSum += weight;
         }
     }
@@ -350,7 +361,12 @@ half4 MeshReceiveShadow(v2f i) : SV_Target
     float3 dx = MeshReceiverTangent(px, int2(2, 0), worldPos, eyeDepth);
     float3 dy = MeshReceiverTangent(px, int2(0, 2), worldPos, eyeDepth);
     float3 normal = FaceReceiverNormal(dx, dy, ReceiverViewDirection(worldPos));
-    float vis = SampleGaussianSplatOnlyPointShadow(worldPos, normal, i.vertex.xy);
+    float vis;
+    [branch]
+    if (_GSMultiLightMode == 0u)
+        vis = SampleGaussianSplatOnlyPointShadow(worldPos, normal, i.vertex.xy);
+    else
+        vis = GS_EvaluateMultiLightMeshReceive(worldPos, normal, i.vertex.xy);
     float attenuation = lerp(1.0, vis, strength);
     return half4(attenuation, attenuation, attenuation, 1.0);
 }
@@ -367,8 +383,10 @@ half4 DebugView(v2f i) : SV_Target
     if (isShadowView)
     {
         // The runtime bypasses denoising in RawShadow mode.
-        float vis = _ShadowMaskRT.Load(int3(px, 0)).r;
-        return half4(vis, vis, vis, 1.0);
+        float4 mask = _ShadowMaskRT.Load(int3(px, 0));
+        if (_GSMultiLightMode != 0u)
+            return half4(saturate(_QtsmParams.z >= 0.5 ? mask.rgb : mask.aaa), 1.0);
+        return half4(mask.rrr, 1.0);
     }
 
     float2 depth = ReadGaussianDepth(moments);
