@@ -2,13 +2,13 @@
 
 ### Which Unity render pipelines are supported?
 
-"All of them" is a simple answer. URP and HDRP require Unity 6 or later. More details:
-- BiRP (Built-in Render Pipeline): no extra renderer setup is required; just add `GaussianSplatRenderer` components (and optionally a `GaussianSplatShadowRenderer` for point-light shadows).
+"All of them" is a simple answer. More details:
+- BiRP (Built-in Render Pipeline): no extra renderer setup is required; just add `GaussianSplatRenderer` components (and optionally a `GaussianSplatShadowRenderer` for shadows).
 - URP (URP 17 on Unity 6): add `GaussianSplatURPFeature` to the URP renderer settings.
   - Render Graph "Compatibility Mode" in URP settings must be turned off!
   - For XR, use OpenXR's **Multi-Pass** render mode (single-pass instanced depth sampling is also handled in the shadow pass).
 - HDRP (HDRP 14 / 17): add a Custom Pass Volume object and a `GaussianSplatHDRPPass` entry to it.
-  - When using point-light shadows (`GaussianSplatShadowRenderer`), set the Injection Point to **BeforeTransparent**. Without shadows, `AfterPostProcess` can also be used to avoid HDRP auto-exposure interaction.
+  - When using shadows (`GaussianSplatShadowRenderer`), set the Injection Point to **BeforeTransparent**. Without shadows, `AfterPostProcess` can also be used to avoid HDRP auto-exposure interaction.
 
 Note that the project requires DX12 or Vulkan on Windows, i.e. **DX11 will not work**. Go to player settings graphics APIs
 section and change Windows to use DX12.
@@ -22,8 +22,15 @@ However gaussians will not interact quite properly with regular semitransparent 
 
 ### Are gaussians affected by lighting and shadows?
 
-- **Point-light shadows (this fork):** Yes. Adding a `GaussianSplatShadowRenderer` linked to a Unity Point Light enables deterministic Compute Tile QTSM volumetric shadows (or the `StochasticDepth` fallback) across **BiRP, URP 17, and HDRP 14/17**, including bidirectional Unity mesh shadows (meshes casting shadows onto splats, and splats casting shadows onto meshes via `enableMeshShadowReceiving`).
-- **Other Unity lighting:** Reflection probes, lightmaps, directional/spot light shading, and skybox lighting are still not applied directly to splats.
+Multi-light QTSM works across BiRP, URP 17, and HDRP 14/17.
+
+With the default QTSM backend, one renderer supports up to **2 Point Lights** (6 faces each), **1 Directional Light** (2 camera-fitted cascades), and **4 Spot Lights** (1 slice each). In `LightDiscoveryMode.Manual` (default), add lights to `shadowLights` in priority order. An empty list uses the legacy single-point setup. Select `AutoSceneLights` to discover active, enabled lights with shadows enabled and positive intensity. Directional lights take priority, then local lights nearest the camera.
+
+Choose `ShadowLightRole.DynamicLit` to light the splats or `ShadowCatcher` to darken their captured appearance where shadows fall. New manual entries use `DynamicLit`, strength 1. Auto-discovered lights default to `ShadowCatcher`, strength 0.85.
+
+Both use `ShadowLightBakeMode.FullBidirectionalQtsm` by default. The renderer caches splat transmittance and updates mesh depth independently when casters move. `maxDirtySlicesPerFrame` defaults to 6 for splat rebakes. For a light that only casts mesh shadows onto splats, choose `MeshToSplatOnly` and enable `enableMeshShadowCasting`. This skips that light’s splat bake and splat-cast shadows.
+
+Enable `enableMeshShadowReceiving` for meshes to receive splat shadows. The multi-light receiver samples splat transmittance with `SampleGaussianSplatOnlyLightShadow`. Reflection probes, lightmaps and skybox lighting do not directly shade splats.
 
 ### Known issues and caveats
 
