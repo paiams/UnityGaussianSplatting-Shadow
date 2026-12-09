@@ -100,12 +100,12 @@
 - `Shadow Catcher` 모드(원본 GS 색 보존 + 정규화 범위/콘 감쇠), 정적 QTSM / 동적 메시 뎁스 분리, `MeshToSplatOnly` 0-QTSM 슬라이스 경로, 원자적 Staging 분할 베이크, `AutoSceneLights` 주 카메라 고정 및 `LightId` 기반 캐시 매칭.
 - BiRP / URP 17 / HDRP 14·17 통합, FXC `cs_5_0` · DXC `cs_6_0` · Unity `6000.0.81f1` · `-force-vulkan` 0에러·0경고 검증 및 `readme.md` / `readme.ko.md` / `docs/render-pipeline-integration.md` 동기화.
 
-### 단기 후속 — 플레이어블 하이브리드 레퍼런스 데모 씬
-- 3DGS 실사 배경 + 움직이는 `SkinnedMesh` 캐릭터 + 태양광 `Shadow Catcher` 2-CSM + 손전등 `Dynamic Lit` Spot + IBL 반사를 한 번에 체감할 수 있는 레퍼런스 씬 및 비교 캡처 구축.
+### 단기 후속 — 플레이어블 하이브리드 레퍼런스 데모 씬 *(구현 완료)*
+- UPM 샘플에서 3DGS 배경, 관절형 메시 캐릭터, 태양광 `Shadow Catcher` 2-CSM, 어깨에 부착된 `Dynamic Lit` Spot, 반사 프로브를 구성합니다. 씬 설정을 검사하고 두 포즈와 세 조명 모드의 비교 이미지를 캡처할 수 있습니다. [샘플 사용법](../package/Samples~/HybridReferenceDemo/README.md)
 
-### Phase 2 (최우선 차별화 무기) — Unity Editor `GS Light & Probe Auto-Extractor`
+### Phase 2 — Unity Editor `GS Light & Probe Auto-Extractor` *(구현 완료)*
 - 가상 360° 큐브맵 프로브 렌더링 + 다중 프로브 삼각측량 + 고휘도 스플랫 3D 클러스터링 기반 광원 자동 추정 및 Unity `Light` 생성.
-- `ReflectionProbe` / `LightProbe` 자동 베이크 및 `GaussianSplatShadowRenderer`(`Shadow Catcher`) 원클릭 연결.
+- Custom `ReflectionProbe` 큐브맵 저장, Unity `LightProbeGroup` 베이크 옵션, `GaussianSplatShadowRenderer`에 `Shadow Catcher` 광원 등록.
 
 ### Phase 3 — Collision Proxy 자동 추출기 ("Drop-in Unity 3DGS Hybrid Game Toolkit" 완성)
 - `.ply` / `.spz`에서 불투명 스플랫 복셀화 또는 멀티뷰 Depth 기반 로우폴리 `MeshCollider`를 원클릭 생성하는 에디터 툴.

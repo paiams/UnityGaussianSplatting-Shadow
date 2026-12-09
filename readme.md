@@ -94,6 +94,10 @@ Open **Tools → Gaussian Splats → Light & Probe Auto-Extractor** or click **E
 
 Set the playable bounds, click **Analyze Scene**, and review the inferred lights before applying. **Apply to Scene** creates realtime Unity lights, adds them to `GaussianSplatShadowRenderer` as `ShadowCatcher` by default, and writes persistent Custom `ReflectionProbe` cubemaps. Applying again updates the generated rig and preserves hand-authored shadow entries. Ambient lighting (HDRI Sky in HDRP) and native `LightProbeGroup` baking are opt-in. Each Apply is a single scene Undo/Redo step. Imported cubemaps stay in the output folder so Redo can restore their references.
 
+### Hybrid Reference Demo
+
+In Package Manager, import **Samples → Hybrid Reference Demo**, then choose **Tools → Gaussian Splats → Hybrid Demo → Build Rig**. Walk a mesh character through a 3DGS backdrop and compare **Unshadowed**, **Proxy-Only**, and **Multi-Light QTSM**. The demo menu also validates pipeline setup, opens the Light & Probe Auto-Extractor for the backdrop, and captures both poses as a 2×3 comparison with a contact sheet and manifest. [Sample setup and controls](./package/Samples~/HybridReferenceDemo/README.md)
+
 ### Multi-light setup
 
 With the default QTSM backend, one renderer supports up to **2 Point Lights** (6 faces each), **1 Directional Light** (2 camera-fitted cascades), and **4 Spot Lights** (1 slice each). In `LightDiscoveryMode.Manual` (default), add lights to `shadowLights` in priority order. An empty list uses the legacy single-point setup. Select `AutoSceneLights` to discover active, enabled lights with shadows enabled and positive intensity. Directional lights take priority, then local lights nearest the camera.
