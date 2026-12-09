@@ -73,6 +73,16 @@
 
 ## 빠른 시작
 
+### 설치 (UPM)
+
+Unity Package Manager(**Window → Package Manager → + → Install package from git URL...**)에서 아래 URL로 설치합니다:
+
+```text
+https://github.com/paiams/UnityGaussianSplatting-Shadow.git?path=/package#v2.0.0-shadow.1
+```
+
+### 씬 설정
+
 1. 바이너리 3DGS `.ply` 또는 `.spz` 파일을 `Assets/StreamingAssets`에 넣습니다. 게임 오브젝트에 `GaussianSplatRenderer`를 추가하고 파일을 **PLY / SPZ** 필드로 끌어다 놓습니다.
 2. *(선택)* 투명도 처리 방식을 바꾸려면 `GaussianSplatRenderingOptions`를 추가해 **Sorted Blended** 또는 **Stochastic + Temporal**을 선택합니다.
 3. 씬에 `GaussianSplatShadowRenderer`를 하나 추가하고 `pointLight`에 Unity **Point Light**를 할당합니다. 활성 스플랫 렌더러는 자동으로 수집됩니다.

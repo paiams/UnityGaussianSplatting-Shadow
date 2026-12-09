@@ -73,6 +73,16 @@ Same scene (`1920×1080`, RTX 3080, D3D12, 447,294 splats, bidirectional mesh sh
 
 ## Quick Start
 
+### Installation (UPM)
+
+Install via Unity Package Manager (**Window → Package Manager → + → Install package from git URL...**):
+
+```text
+https://github.com/paiams/UnityGaussianSplatting-Shadow.git?path=/package#v2.0.0-shadow.1
+```
+
+### Scene Setup
+
 1. Place a binary 3DGS `.ply` or `.spz` file in `Assets/StreamingAssets`. Add a `GaussianSplatRenderer` component and drag the file into its **PLY / SPZ** field.
 2. *(Optional)* Add `GaussianSplatRenderingOptions` to choose **Sorted Blended** or **Stochastic + Temporal** transparency.
 3. Add one `GaussianSplatShadowRenderer` to the scene and assign a Unity **Point Light** to `pointLight`. All active splat renderers are collected automatically.
