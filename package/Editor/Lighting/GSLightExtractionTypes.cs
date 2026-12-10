@@ -84,12 +84,24 @@ namespace GaussianSplatting.Editor
         public float Radius;
         public float ShAcRange;
 
-        internal float DcDominance => ShAcRange > 0f ? Mathf.Clamp01(Luminance / (Luminance + 1.5f * ShAcRange)) : 1f;
+        internal float DcDominance
+        {
+            get
+            {
+                if (!(ShAcRange > 0f))
+                    return 1f;
+                // ShAcRange is a per-channel peak, so compare it with the channel peak of the DC color.
+                float dc = Mathf.Max(Luminance, LinearColor.maxColorComponent);
+                return dc > 0f ? Mathf.Clamp01(dc / (dc + 1.5f * ShAcRange)) : 0f;
+            }
+        }
     }
 
     internal sealed class GSLuminanceGrid
     {
+        const float MaxCellIndex = 1.0e6f;
         readonly Vector3 m_Origin;
+        readonly Bounds m_Bounds;
         readonly Dictionary<Vector3Int, Vector2> m_Voxels = new();
         internal readonly float VoxelSize;
 
@@ -97,13 +109,31 @@ namespace GaussianSplatting.Editor
         {
             m_Origin = playable.center;
             VoxelSize = Mathf.Clamp(playable.extents.magnitude * 0.05f, 0.25f, 0.5f);
+            // Splats far outside the playable area cannot influence local contrast, so they are never stored.
+            var bounds = playable;
+            bounds.Expand(2f * Mathf.Max(playable.extents.magnitude, 4f * VoxelSize));
+            m_Bounds = bounds;
         }
 
-        internal Vector3Int Key(Vector3 position) => Vector3Int.FloorToInt((position - m_Origin) / VoxelSize);
+        internal bool TryKey(Vector3 position, out Vector3Int key)
+        {
+            key = default;
+            if (!float.IsFinite(position.x) || !float.IsFinite(position.y) || !float.IsFinite(position.z) ||
+                !m_Bounds.Contains(position))
+                return false;
+            Vector3 scaled = (position - m_Origin) / VoxelSize;
+            if (!(Mathf.Abs(scaled.x) < MaxCellIndex && Mathf.Abs(scaled.y) < MaxCellIndex && Mathf.Abs(scaled.z) < MaxCellIndex))
+                return false;
+            key = Vector3Int.FloorToInt(scaled);
+            return true;
+        }
 
         internal void Accumulate(Vector3 position, float luminance, float opacity)
         {
-            var key = Key(position);
+            if (!(float.IsFinite(luminance) && luminance >= 0f && float.IsFinite(opacity) && opacity > 0f) ||
+                !TryKey(position, out var key))
+                return;
+            opacity = Mathf.Min(opacity, 1f);
             m_Voxels.TryGetValue(key, out Vector2 sums);
             m_Voxels[key] = sums + new Vector2(luminance * opacity, opacity);
         }
@@ -120,6 +150,8 @@ namespace GaussianSplatting.Editor
             {
                 var key = cell + new Vector3Int(x, y, z);
                 if (core.Contains(key) || !m_Voxels.TryGetValue(key, out Vector2 sums) || !occupied.Add(key))
+                    continue;
+                if (!(sums.y > 0f))
                     continue;
                 float sample = sums.x / sums.y;
                 sum += sample;

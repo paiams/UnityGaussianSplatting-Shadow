@@ -148,7 +148,7 @@ namespace GaussianSplatting.Editor
             foreach (var cluster in clusters)
             {
                 bool chromaticEmitter = !result.IsOutdoor && cluster.ShellContrast >= 1.45f &&
-                    Mathf.Min(cluster.Color.x, cluster.Color.y, cluster.Color.z) <= 0.35f &&
+                    Mathf.Min(cluster.Color.x, Mathf.Min(cluster.Color.y, cluster.Color.z)) <= 0.35f &&
                     cluster.Brightness >= Mathf.Max(0.07f, sceneLuminance * 0.75f);
                 if (cluster.Count < 3 || cluster.EmitterQuality <= 0f ||
                     (!chromaticEmitter && cluster.Brightness < Mathf.Max(0.25f, sceneLuminance * 1.6f)))
@@ -624,8 +624,8 @@ namespace GaussianSplatting.Editor
                         dominance += splat.DcDominance * weight;
                         opacity += alpha;
                         energy += weight;
-                        if (luminanceGrid != null)
-                            core.Add(luminanceGrid.Key(splat.WorldPosition));
+                        if (luminanceGrid != null && luminanceGrid.TryKey(splat.WorldPosition, out var coreKey))
+                            core.Add(coreKey);
                         ++count;
                     }
                     for (int z = -1; z <= 1; ++z)
@@ -654,7 +654,7 @@ namespace GaussianSplatting.Editor
                 cluster.Score = energy / (1f + cluster.Footprint / voxelSize);
                 cluster.Brightness = energy / opacity;
                 cluster.DcDominance = dominance / energy;
-                if (luminanceGrid != null)
+                if (luminanceGrid != null && core.Count > 0)
                     cluster.ShellContrast = luminanceGrid.ShellContrast(core, cluster.Brightness, out cluster.ShellPeak);
                 clusters.Add(cluster);
             }
@@ -684,7 +684,7 @@ namespace GaussianSplatting.Editor
             }
             if (stability < 0.35f)
                 return 0f;
-            if (cluster.Sightings.Count == 1 && probeCount > 1)
+            if (cluster.Sightings.Count <= 1 && probeCount > 1)
                 stability *= 0.85f;
 
             float contrast = cluster.ShellContrast > 0f ? Mathf.InverseLerp(1f, 1.65f, cluster.ShellContrast) : 0.6f;

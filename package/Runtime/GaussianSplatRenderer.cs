@@ -1059,7 +1059,7 @@ namespace GaussianSplatting.Runtime
                     int word = 3 * i;
                     uint scaleZOpacity = geometry[word + 2];
                     float opacity = math.f16tof32(scaleZOpacity >> 16);
-                    if (opacity < minOpacity)
+                    if (!(opacity >= minOpacity))
                         continue;
 
                     uint scaleXY = geometry[word + 1];
