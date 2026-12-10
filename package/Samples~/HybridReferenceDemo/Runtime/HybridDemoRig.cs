@@ -94,12 +94,25 @@ namespace GaussianSplatting.HybridDemo
                 shadowRenderer.enableMeshShadowCasting = true;
                 shadowRenderer.enableMeshShadowReceiving = true;
                 shadowRenderer.shadowLights ??= new List<ShadowRenderer.ShadowLightEntry>(2);
-                shadowRenderer.shadowLights.Clear();
-                shadowRenderer.shadowLights.Add(new ShadowRenderer.ShadowLightEntry(directionalSunLight)
+                bool hasExternalLights = false;
+                for (int i = 0; i < shadowRenderer.shadowLights.Count; i++)
                 {
-                    role = ShadowRenderer.ShadowLightRole.ShadowCatcher
-                });
-                shadowRenderer.shadowLights.Add(new ShadowRenderer.ShadowLightEntry(shoulderSpotLight));
+                    var light = shadowRenderer.shadowLights[i].light;
+                    if (light && light != directionalSunLight && light != shoulderSpotLight)
+                    {
+                        hasExternalLights = true;
+                        break;
+                    }
+                }
+                if (!hasExternalLights)
+                {
+                    shadowRenderer.shadowLights.Clear();
+                    shadowRenderer.shadowLights.Add(new ShadowRenderer.ShadowLightEntry(directionalSunLight)
+                    {
+                        role = ShadowRenderer.ShadowLightRole.ShadowCatcher
+                    });
+                    shadowRenderer.shadowLights.Add(new ShadowRenderer.ShadowLightEntry(shoulderSpotLight));
+                }
             }
 
             shadowRenderer.enabled = qtsm;

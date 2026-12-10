@@ -132,8 +132,8 @@ namespace GaussianSplatting.Editor
                 usedPeaks.UnionWith(directional.Peaks);
             }
 
-            int pointBudget = Mathf.Clamp(settings.maxPointLights, 0, 2);
-            int spotBudget = Mathf.Clamp(settings.maxSpotLights, 0, 4);
+            int pointBudget = Mathf.Clamp(settings.maxPointLights, 0, 16);
+            int spotBudget = Mathf.Clamp(settings.maxSpotLights, 0, 16);
             var locals = FindLocalSources(probes, usedPeaks, clusters, localBounds, minBaseline, voxelSize);
             foreach (var cluster in clusters)
             {
@@ -143,17 +143,21 @@ namespace GaussianSplatting.Editor
                 locals.Add(new Source
                 {
                     Peaks = sightings, Cluster = cluster, Position = cluster.Position,
-                    Score = 0.75f + 0.45f * Mathf.Clamp01(cluster.Score / 3f) + 0.25f * sightings.Count,
-                    Confidence = 0.62f + 0.16f * Mathf.Clamp01(cluster.Score / 3f) + 0.08f * Mathf.Min(2, sightings.Count)
+                    Score = 1.6f + 0.8f * Mathf.Clamp01(cluster.Score / 3f) + 0.65f * sightings.Count,
+                    Confidence = 0.68f + 0.16f * Mathf.Clamp01(cluster.Score / 3f) + 0.08f * Mathf.Min(2, sightings.Count)
                 });
             }
 
             locals.Sort((a, b) => b.Score.CompareTo(a.Score));
+            var placedPositions = new List<Vector3>();
+            float minSourceSeparation = Mathf.Max(0.45f, 2f * voxelSize);
             foreach (var source in locals)
             {
                 if (pointBudget == 0 && spotBudget == 0)
                     break;
                 if ((source.Cluster != null && usedClusters.Contains(source.Cluster)) || source.Peaks.Exists(usedPeaks.Contains))
+                    continue;
+                if (placedPositions.Exists(p => Vector3.Distance(p, source.Position) < minSourceSeparation))
                     continue;
                 bool spot = IsCeilingFixture(source.Cluster, playable, probes);
                 if (spot ? spotBudget == 0 : pointBudget == 0)
@@ -163,6 +167,7 @@ namespace GaussianSplatting.Editor
                 else
                     --pointBudget;
                 result.Lights.Add(BuildLight(source, spot ? LightType.Spot : LightType.Point, scale, strongest, settings));
+                placedPositions.Add(source.Position);
                 usedPeaks.UnionWith(source.Peaks);
                 if (source.Cluster != null)
                     usedClusters.Add(source.Cluster);
@@ -427,16 +432,16 @@ namespace GaussianSplatting.Editor
                         continue;
 
                     var cluster = NearbyCluster(clusters, position, 3f * voxelSize);
-                    if (cluster == null && !bounds.Contains(position))
+                    if (cluster == null && (!bounds.Contains(position) || (clusters.Count > 0 && matches.Count < 3)))
                         continue;
                     if (cluster != null)
-                        position = Vector3.Lerp(position, cluster.Position, 0.65f);
+                        position = Vector3.Lerp(position, cluster.Position, 0.85f);
 
                     sources.Add(new Source
                     {
                         Peaks = matches, Cluster = cluster, Position = position,
-                        Score = 1.25f * matches.Count + 1f - error + (cluster != null ? 0.65f : 0f),
-                        Confidence = Mathf.Clamp01(0.54f + 0.08f * matches.Count - 0.13f * error + (cluster != null ? 0.16f : 0f))
+                        Score = 1.1f * matches.Count + 0.8f - error + (cluster != null ? 2.0f : 0f),
+                        Confidence = Mathf.Clamp01(0.54f + 0.08f * matches.Count - 0.13f * error + (cluster != null ? 0.18f : 0f))
                     });
                 }
             }

@@ -182,8 +182,8 @@ namespace GaussianSplatting.Editor
             s.verticalSampleOffset = EditorGUILayout.FloatField("Sample Height Offset", s.verticalSampleOffset);
             s.cubemapResolution = EditorGUILayout.IntSlider("Capture Face Resolution", s.cubemapResolution, 64, 512);
             s.allowDirectionalLight = EditorGUILayout.Toggle("Allow Directional Light", s.allowDirectionalLight);
-            s.maxPointLights = EditorGUILayout.IntSlider("Max Point Lights", s.maxPointLights, 0, 2);
-            s.maxSpotLights = EditorGUILayout.IntSlider("Max Spot Lights", s.maxSpotLights, 0, 4);
+            s.maxPointLights = EditorGUILayout.IntSlider("Max Point Lights", s.maxPointLights, 0, 16);
+            s.maxSpotLights = EditorGUILayout.IntSlider("Max Spot Lights", s.maxSpotLights, 0, 16);
             s.shadowStrength = EditorGUILayout.Slider("Default Shadow Strength", s.shadowStrength, 0f, 1f);
             s.lightRole = (Shadow.ShadowLightRole)EditorGUILayout.EnumPopup("Default Shadow Role", s.lightRole);
             s.bakeMode = (Shadow.ShadowLightBakeMode)EditorGUILayout.EnumPopup("Default Shadow Bake Mode", s.bakeMode);
