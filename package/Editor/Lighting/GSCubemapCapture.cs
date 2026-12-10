@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MIT
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using GaussianSplatting.Runtime;
+using Unity.Mathematics;
 using UnityEngine;
 using UnityEngine.Experimental.Rendering;
 using Object = UnityEngine.Object;
@@ -14,9 +16,102 @@ namespace GaussianSplatting.Editor
         const float MinEmissiveOpacity = 0.25f;
         const float MinEmissiveLuminance = 0.5f;
         const float NearClip = 0.01f;
+        const int MaxBoundsSamples = 8192;
+        const float MaxPlayableSize = 24f;
+
+        // The Scene view requests these bounds on repaint.
+        static List<(GaussianSplatRenderer source, int revision, Matrix4x4 matrix)> s_LastBoundsSources;
+        static Bounds s_LastPlayableBounds;
 
         public static Bounds ComputeDefaultPlayableBounds(IReadOnlyList<GaussianSplatRenderer> sources) =>
-            NonDegenerateBounds(ComputeSceneBounds(sources));
+            ComputeDefaultPlayableBounds(sources, ComputeSceneBounds(sources));
+
+        static Bounds ComputeDefaultPlayableBounds(IReadOnlyList<GaussianSplatRenderer> sources, Bounds sceneBounds)
+        {
+            sceneBounds = NonDegenerateBounds(sceneBounds);
+            if (sceneBounds.size.x <= MaxPlayableSize && sceneBounds.size.y <= MaxPlayableSize && sceneBounds.size.z <= MaxPlayableSize)
+                return sceneBounds;
+
+            var active = sources.Distinct().Where(source => source != null && source.isActiveAndEnabled && source.HasValidRenderSetup)
+                .Select(source => (source, revision: source.EditorSourceRevision, matrix: source.transform.localToWorldMatrix)).ToList();
+            if (s_LastBoundsSources != null && active.SequenceEqual(s_LastBoundsSources))
+                return s_LastPlayableBounds;
+
+            var samples = new List<Vector3>(MaxBoundsSamples);
+            int remaining = MaxBoundsSamples;
+            for (int i = 0; i < active.Count; ++i)
+            {
+                var (source, _, matrix) = active[i];
+                int sampleCount = Mathf.Min(source.splatCount, remaining / (active.Count - i));
+                remaining -= sampleCount;
+                ReadBoundsSamples(source, matrix, sampleCount, samples);
+            }
+
+            Bounds playable = new Bounds(active[0].source.transform.position, Vector3.Min(sceneBounds.size, Vector3.one * 16f));
+            if (samples.Count > 0)
+            {
+                var values = new float[samples.Count];
+                int trim = Mathf.RoundToInt((values.Length - 1) * 0.15f);
+                Vector3 center = default, size = default;
+                for (int axis = 0; axis < 3; ++axis)
+                {
+                    for (int i = 0; i < values.Length; ++i)
+                        values[i] = samples[i][axis];
+                    Array.Sort(values);
+                    float low = values[trim];
+                    float high = values[values.Length - 1 - trim];
+                    size[axis] = Mathf.Min(high - low, MaxPlayableSize);
+                    center[axis] = high - low > MaxPlayableSize ? values[values.Length / 2] : 0.5f * low + 0.5f * high;
+                }
+                playable = new Bounds(center, size);
+            }
+
+            s_LastPlayableBounds = NonDegenerateBounds(playable);
+            s_LastBoundsSources = active;
+            return s_LastPlayableBounds;
+        }
+
+        static void ReadBoundsSamples(GaussianSplatRenderer source, Matrix4x4 localToWorld, int sampleCount, List<Vector3> samples)
+        {
+            var positions = source.GpuPosData;
+            var geometry = source.GpuOtherData;
+            int count = source.splatCount;
+            if (sampleCount == 0 || positions == null || !positions.IsValid() || geometry == null || !geometry.IsValid())
+                return;
+
+            // Read a small window in each stratum to avoid a GPU readback per sampled splat.
+            int windows = sampleCount == count ? 1 : Mathf.Min(16, sampleCount);
+            int windowSize = sampleCount / windows;
+            int wordsPerWindow = 3 * windowSize;
+            var posWords = new uint[wordsPerWindow];
+            var geometryWords = new uint[wordsPerWindow];
+            int firstSample = samples.Count;
+            try
+            {
+                for (int window = 0; window < windows; ++window)
+                {
+                    int start = (int)((long)window * count / windows);
+                    int end = (int)((long)(window + 1) * count / windows);
+                    int offset = 3 * (start + (end - start - windowSize) / 2);
+                    positions.GetData(posWords, 0, offset, wordsPerWindow);
+                    geometry.GetData(geometryWords, 0, offset, wordsPerWindow);
+                    for (int word = 0; word < wordsPerWindow; word += 3)
+                    {
+                        // Match EditorReadSplats: float32 XYZ and half opacity in the high word of scaleZOpacity.
+                        if (!(math.f16tof32(geometryWords[word + 2] >> 16) >= 0.25f))
+                            continue;
+                        var local = new Vector3(math.asfloat(posWords[word]), math.asfloat(posWords[word + 1]), math.asfloat(posWords[word + 2]));
+                        var world = localToWorld.MultiplyPoint3x4(local);
+                        if (IsFinite(world))
+                            samples.Add(world);
+                    }
+                }
+            }
+            catch (Exception e) when (e is InvalidOperationException || e is UnityException)
+            {
+                samples.RemoveRange(firstSample, samples.Count - firstSample);
+            }
+        }
 
         static Bounds ComputeSceneBounds(IReadOnlyList<GaussianSplatRenderer> sources)
         {
@@ -113,7 +208,8 @@ namespace GaussianSplatting.Editor
                     throw new InvalidOperationException("Select at least one active Gaussian splat source.");
 
                 var sceneBounds = ComputeSceneBounds(selected);
-                var playableBounds = NonDegenerateBounds(settings.useCustomBounds ? settings.playableBounds : sceneBounds);
+                var playableBounds = settings.useCustomBounds ? NonDegenerateBounds(settings.playableBounds)
+                    : ComputeDefaultPlayableBounds(selected, sceneBounds);
                 var points = GenerateSamplePoints(playableBounds, settings);
                 int resolution = Mathf.Clamp(settings.cubemapResolution, 64, 512);
                 var solidAngles = new float[resolution * resolution];
