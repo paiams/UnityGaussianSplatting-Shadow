@@ -113,6 +113,8 @@ namespace GaussianSplatting.Editor
             var directional = FindDirectional(probes, clusters, localBounds, voxelSize, minBaseline);
             if (directional != null && directional.Peaks.Count >= 2)
                 outdoor += (directional.BeyondScene ? 0.75f : 0.38f) * directional.Confidence;
+            if (outdoor >= 0.5f && capture.RadianceGrid?.RadianceVoxels.Count > 0 && HasCeiling(capture.RadianceGrid, probes))
+                outdoor *= 0.25f;
             result.OutdoorConfidence = Mathf.Clamp01(outdoor);
             result.IsOutdoor = result.OutdoorConfidence >= 0.5f;
             int pointBudget = Mathf.Clamp(settings.maxPointLights, 0, 16);
@@ -216,6 +218,28 @@ namespace GaussianSplatting.Editor
                 result.Warnings.Add("LDR clipping limits direct-light intensity estimates. Unclipped halo samples supply source tint where available.");
             result.AmbientSH = ProjectAmbientSH(capture.Probes, result.Lights, grids);
             return result;
+        }
+
+        static bool HasCeiling(GSLuminanceGrid grid, List<Probe> probes)
+        {
+            if (probes.Count < 2)
+                return false;
+            var visibility = new GSLuminanceGrid.Visibility(grid);
+            int enclosed = 0;
+            foreach (var probe in probes)
+            {
+                Vector3 p = probe.Data.WorldPosition;
+                if (probe.UpwardCoverage < 0.75f || !grid.Domain.Contains(p) ||
+                    !visibility.Blocked(p, p + 5f * Vector3.up, grid.VoxelSize, 0f))
+                    continue;
+                int roofHits = 0;
+                foreach (var direction in new[] { Vector3.left, Vector3.right, Vector3.forward, Vector3.back })
+                    if (visibility.Blocked(p, p + 5f * (Vector3.up + direction), grid.VoxelSize, 0f))
+                        ++roofHits;
+                if (roofHits >= 3)
+                    ++enclosed;
+            }
+            return enclosed >= 2 && enclosed * 2 >= probes.Count;
         }
 
         static Probe AnalyzeProbe(GSProbeCubemapData data, CubemapGrid grid)

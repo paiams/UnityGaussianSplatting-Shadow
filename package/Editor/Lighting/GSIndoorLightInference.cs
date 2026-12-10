@@ -14,7 +14,7 @@ namespace GaussianSplatting.Editor
             public string status;
             public Bounds domain;
             public float h, luminanceThreshold;
-            public int seedCount, receiverCount;
+            public int seedCount, receiverVoxelCount, receiverCount;
             public bool gridCapped;
             public List<CandidateDiagnostics> candidates = new();
         }
@@ -26,8 +26,8 @@ namespace GaussianSplatting.Editor
             public float luminance, dog, e1, e2, e3, linearity, planarity, chroma, dcDominance;
             public float contextPlanarity, contextThickness, contextOffset;
             public string rejectReason;
-            public int ompRank;
-            public float b, correlation, rSquaredGain;
+            public int ompRank, receiversInRange, visibleReceivers;
+            public float b, correlation, residualCorrelation, rSquaredGain, fixturePrior, selectionScore;
             public string finalType;
             public float intensity;
         }
@@ -73,9 +73,9 @@ namespace GaussianSplatting.Editor
                 report.candidates.Add(candidate.Report);
             candidates.RemoveAll(candidate => candidate.Report.rejectReason != null);
 
-            var receivers = CollectReceivers(grid, candidates);
+            var receivers = CollectReceivers(grid, candidates, out int groups, out report.receiverVoxelCount);
             report.receiverCount = receivers.Count;
-            Fit(grid, candidates, receivers, pointBudget, spotBudget, settings, result);
+            Fit(grid, candidates, receivers, groups, pointBudget, spotBudget, settings, result);
         }
 
         static List<Seed> FindSeeds(GSLuminanceGrid grid, float threshold, out int seedCount)
@@ -269,10 +269,13 @@ namespace GaussianSplatting.Editor
                     report.rejectReason = "viewDependent";
                 else if (report.e1 > 1.2f)
                     report.rejectReason = "oversize";
+                else if (flatPatch)
+                    report.rejectReason = "surfacePatch";
                 else if (report.chroma < 0.3f && report.e1 > 0.45f && (report.planarity > 0.75f || report.linearity > 0.8f))
                     report.rejectReason = "planarOrLinear";
-                else if (report.chroma < 0.3f && flatPatch)
-                    report.rejectReason = "surfacePatch";
+                // Prefer compact, high-contrast DC emitters. A small flat bulb core can still be valid.
+                report.fixturePrior = Mathf.Clamp01(report.luminance) * Mathf.Clamp01(report.dog / 0.55f) *
+                    report.dcDominance * (1f - Mathf.Clamp01(report.e1 / 1.2f)) * (1f - 0.25f * report.planarity);
             }
             return candidates;
         }
@@ -287,6 +290,8 @@ namespace GaussianSplatting.Editor
                 return false;
             int radius = Mathf.CeilToInt(0.5f / grid.VoxelSize);
             Moments moments = default;
+            float supportTolerance = Mathf.Max(0.055f, 0.65f * grid.VoxelSize);
+            int quadrants = 0, supportSamples = 0;
             for (int z = -radius; z <= radius; ++z)
             for (int y = -radius; y <= radius; ++y)
             for (int x = -radius; x <= radius; ++x)
@@ -295,8 +300,15 @@ namespace GaussianSplatting.Editor
                 if (candidate.Core.Contains(key) || !grid.RadianceVoxels.TryGetValue(key, out var voxel))
                     continue;
                 Vector3 offset = grid.Position(voxel) - report.position;
-                if (offset.sqrMagnitude <= 0.5f * 0.5f)
-                    moments.Add(offset, voxel.Weight);
+                float distance = offset.sqrMagnitude;
+                if (distance > 0.5f * 0.5f)
+                    continue;
+                moments.Add(offset, voxel.Weight);
+                if (distance >= 0.20f * 0.20f && Mathf.Abs(offset.y) <= supportTolerance)
+                {
+                    quadrants |= 1 << ((offset.x >= 0f ? 1 : 0) + (offset.z >= 0f ? 2 : 0));
+                    ++supportSamples;
+                }
             }
 
             if (moments.Weight <= 0)
@@ -310,7 +322,9 @@ namespace GaussianSplatting.Editor
             report.contextOffset = Mathf.Abs(offsetAlongNormal);
             candidate.Ceiling = report.contextPlanarity > 0.7f && Mathf.Abs(normal.y) > 0.85f &&
                 offsetAlongNormal / normal.y > 0f && report.contextOffset <= 0.3f;
-            return report.contextPlanarity > 0.7f && report.contextThickness < 0.035f && report.contextOffset < 0.035f;
+            // A broad horizontal slab can support the source even when nearby clutter spoils the plane fit.
+            return (supportSamples >= 8 && quadrants == 15) ||
+                   (report.contextPlanarity > 0.7f && report.contextThickness < grid.VoxelSize && report.contextOffset < supportTolerance);
         }
 
         struct Moments

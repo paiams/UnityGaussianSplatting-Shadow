@@ -55,6 +55,89 @@ namespace GaussianSplatting.Editor
 
         internal Vector3 Position(RadianceVoxel voxel) => m_Origin + voxel.PositionSum / voxel.Weight;
 
+        internal sealed class Visibility
+        {
+            const float OpaqueWeight = 0.8f;
+            readonly GSLuminanceGrid m_Grid;
+            readonly Vector3Int m_Low, m_Size;
+            readonly bool[] m_Occupied;
+
+            internal Visibility(GSLuminanceGrid grid)
+            {
+                m_Grid = grid;
+                if (!grid.TryKey(grid.Domain.min, out m_Low) || !grid.TryKey(grid.Domain.max, out var high))
+                    return;
+                m_Size = high - m_Low + Vector3Int.one;
+                long volume = (long)m_Size.x * m_Size.y * m_Size.z;
+                if (volume <= 0 || volume > 2000000)
+                    return;
+                m_Occupied = new bool[(int)volume];
+                foreach (var pair in grid.RadianceVoxels)
+                    m_Occupied[Index(pair.Key - m_Low)] = pair.Value.Weight >= OpaqueWeight && Supported(pair.Key);
+            }
+
+            int Index(Vector3Int p) => (p.z * m_Size.y + p.y) * m_Size.x + p.x;
+
+            internal bool Blocked(Vector3 from, Vector3 to, float startClearance, float endClearance)
+            {
+                Vector3 ray = to - from;
+                float length = ray.magnitude;
+                if (length <= startClearance + endClearance)
+                    return false;
+                Vector3 direction = ray / length;
+                float step = m_Grid.VoxelSize;
+                float limit = (length - startClearance - endClearance) / step;
+                Vector3 start = (from + direction * startClearance - m_Grid.m_Origin) / step;
+                Vector3Int cell = Vector3Int.FloorToInt(start);
+                Vector3Int sign = new(direction.x >= 0f ? 1 : -1, direction.y >= 0f ? 1 : -1, direction.z >= 0f ? 1 : -1);
+                Vector3 stride = new(StepDistance(direction.x), StepDistance(direction.y), StepDistance(direction.z));
+                Vector3 next = new(Crossing(start.x, cell.x, sign.x, stride.x), Crossing(start.y, cell.y, sign.y, stride.y),
+                    Crossing(start.z, cell.z, sign.z, stride.z));
+                float entered = 0f;
+                while (entered < limit)
+                {
+                    float exit = Mathf.Min(next.x, Mathf.Min(next.y, next.z));
+                    // Ignore voxels the ray only grazes along an edge.
+                    if (Mathf.Min(exit, limit) - entered > 0.15f && Occupied(cell))
+                        return true;
+                    if (next.x == exit) { cell.x += sign.x; next.x += stride.x; }
+                    if (next.y == exit) { cell.y += sign.y; next.y += stride.y; }
+                    if (next.z == exit) { cell.z += sign.z; next.z += stride.z; }
+                    entered = exit;
+                }
+                return false;
+            }
+
+            bool Occupied(Vector3Int key)
+            {
+                if (m_Occupied == null)
+                    return Dense(key) && Supported(key);
+                var p = key - m_Low;
+                return (uint)p.x < (uint)m_Size.x && (uint)p.y < (uint)m_Size.y && (uint)p.z < (uint)m_Size.z &&
+                       m_Occupied[Index(p)];
+            }
+
+            bool Dense(Vector3Int key) => m_Grid.RadianceVoxels.TryGetValue(key, out var voxel) && voxel.Weight >= OpaqueWeight;
+
+            bool Supported(Vector3Int key)
+            {
+                // Isolated high-opacity splats can be floaters. Require neighboring density before blocking a ray.
+                int count = 0;
+                if (Dense(key + Vector3Int.left)) ++count;
+                if (Dense(key + Vector3Int.right)) ++count;
+                if (Dense(key + Vector3Int.up)) ++count;
+                if (Dense(key + Vector3Int.down)) ++count;
+                if (Dense(key + Vector3Int.forward)) ++count;
+                if (Dense(key + Vector3Int.back)) ++count;
+                return count >= 3;
+            }
+
+            static float StepDistance(float component) => component == 0f ? float.PositiveInfinity : 1f / Mathf.Abs(component);
+
+            static float Crossing(float start, int cell, int sign, float stride) => float.IsPositiveInfinity(stride)
+                ? stride : (sign > 0 ? cell + 1 - start : start - cell) * stride;
+        }
+
         internal float BrightnessThreshold()
         {
             var values = new (float luminance, float weight)[RadianceVoxels.Count];

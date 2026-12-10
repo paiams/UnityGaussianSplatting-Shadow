@@ -7,17 +7,39 @@ namespace GaussianSplatting.Editor
 {
     internal static partial class GSIndoorLightInference
     {
-        static List<(Vector3 position, float luminance)> CollectReceivers(GSLuminanceGrid grid, List<Candidate> candidates)
+        struct ReceiverBin
+        {
+            public Moments Positions;
+            public double LogLuminance;
+        }
+
+        readonly struct Receiver
+        {
+            public readonly Vector3 Position;
+            public readonly float LogLuminance;
+            public readonly int Group, Axis;
+
+            public Receiver(Vector3 position, float logLuminance, int group, int axis)
+            {
+                Position = position;
+                LogLuminance = logLuminance;
+                Group = group;
+                Axis = axis;
+            }
+        }
+
+        static List<Receiver> CollectReceivers(GSLuminanceGrid grid, List<Candidate> candidates, out int groups, out int sampleCount)
         {
             const int maxReceivers = 30000;
             var voxels = grid.RadianceVoxels;
             var excluded = new HashSet<Vector3Int>();
             int radius = Mathf.CeilToInt(0.2f / grid.VoxelSize);
             foreach (var candidate in candidates)
-            foreach (var cell in candidate.Core)
             {
-                Vector3 origin = grid.Position(voxels[cell]);
-                excluded.Add(cell);
+                excluded.UnionWith(candidate.Core);
+                Vector3 origin = candidate.Report.position;
+                if (!grid.TryKey(origin, out var cell))
+                    continue;
                 for (int z = -radius; z <= radius; ++z)
                 for (int y = -radius; y <= radius; ++y)
                 for (int x = -radius; x <= radius; ++x)
@@ -30,31 +52,68 @@ namespace GaussianSplatting.Editor
             }
             int count = 0;
             foreach (var pair in voxels)
-                if (pair.Value.Luminance < 0.92f && !excluded.Contains(pair.Key))
+                if (pair.Value.Luminance < 0.98f && !excluded.Contains(pair.Key))
                     ++count;
 
-            int sampleCount = Mathf.Min(count, maxReceivers);
-            var receivers = new List<(Vector3, float)>(sampleCount);
-            if (sampleCount == 0)
-                return receivers;
-            int index = 0;
+            sampleCount = Mathf.Min(count, maxReceivers);
+            int width = Mathf.Max(2, Mathf.RoundToInt(0.5f / grid.VoxelSize));
+            var bins = new Dictionary<(Vector3Int cell, int material), ReceiverBin>();
+            int index = 0, sampled = 0;
             foreach (var pair in voxels)
             {
                 float luminance = pair.Value.Luminance;
-                if (luminance >= 0.92f || excluded.Contains(pair.Key))
+                if (luminance >= 0.98f || excluded.Contains(pair.Key))
                     continue;
-                // Take the middle of each equal-width stratum of the insertion-ordered voxels.
-                if (index++ == (int)((2L * receivers.Count + 1) * count / (2L * sampleCount)))
-                    receivers.Add((grid.Position(pair.Value), luminance));
-                if (receivers.Count == sampleCount)
+                if (index++ != (int)((2L * sampled + 1) * count / (2L * sampleCount)))
+                    continue;
+                Vector3 color = Vector3.Max(Vector3.zero, pair.Value.ColorSum);
+                float peak = Mathf.Max(color.x, Mathf.Max(color.y, color.z));
+                // Chroma survives multiplicative shading. Keep strongly dyed surfaces in separate bins.
+                var rgb = peak > 0f && pair.Value.Chroma >= 0.18f * pair.Value.Weight
+                    ? Vector3Int.RoundToInt(3f * color / peak) : Vector3Int.one * 3;
+                int material = rgb.x + 4 * rgb.y + 16 * rgb.z;
+                Vector3Int coarse = Vector3Int.FloorToInt((Vector3)pair.Key / width);
+                var key = (coarse, material);
+                bins.TryGetValue(key, out var bin);
+                bin.Positions.Add(grid.Position(pair.Value) - grid.Domain.center, 1.0);
+                bin.LogLuminance += Math.Log(Math.Max(0.015f, luminance));
+                bins[key] = bin;
+                if (++sampled == sampleCount)
                     break;
             }
+
+            // Average log luminance over half-metre patches to suppress fine albedo texture.
+            // Give each local surface and chroma an independent log-albedo intercept.
+            var groupIds = new Dictionary<(int axis, Vector3Int region, int material), int>();
+            var receivers = new List<Receiver>(bins.Count);
+            foreach (var pair in bins)
+            {
+                var bin = pair.Value;
+                if (bin.Positions.Weight < 2)
+                    continue;
+                var spread = bin.Positions.Covariance();
+                int axis = spread.Xx < spread.Yy ? (spread.Xx < spread.Zz ? 0 : 2) : (spread.Yy < spread.Zz ? 1 : 2);
+                double min = Math.Min(spread.Xx, Math.Min(spread.Yy, spread.Zz));
+                double max = Math.Max(spread.Xx, Math.Max(spread.Yy, spread.Zz));
+                bool planar = min < 0.25 * max;
+                int normalAxis = planar ? axis : 3;
+                var region = Vector3Int.FloorToInt(((Vector3)pair.Key.cell + 3f * Vector3.one) / 6f);
+                if (planar)
+                    region[axis] = pair.Key.cell[axis];
+                var key = (normalAxis, region, pair.Key.material);
+                if (!groupIds.TryGetValue(key, out int group))
+                    groupIds.Add(key, group = groupIds.Count);
+                receivers.Add(new Receiver(grid.Domain.center + bin.Positions.Mean,
+                    (float)(bin.LogLuminance / bin.Positions.Weight), group, normalAxis));
+            }
+            groups = groupIds.Count;
             return receivers;
         }
 
-        static void Fit(GSLuminanceGrid grid, List<Candidate> candidates, List<(Vector3 position, float luminance)> receivers,
+        static void Fit(GSLuminanceGrid grid, List<Candidate> candidates, List<Receiver> receivers, int groups,
             int pointBudget, int spotBudget, GSExtractionSettings settings, GSInferenceResult result)
         {
+            const double minRelativeGain = 0.08;
             int count = candidates.Count;
             if (count == 0)
                 return;
@@ -68,14 +127,23 @@ namespace GaussianSplatting.Editor
                 return;
             }
 
-            double mean = 0.0;
-            foreach (var receiver in receivers)
-                mean += receiver.luminance;
-            mean /= receivers.Count;
-            double totalVariance = 0.0;
+            var groupCounts = new int[groups];
+            var groupSums = new double[groups];
+            double meanLog = 0;
             foreach (var receiver in receivers)
             {
-                double centered = receiver.luminance - mean;
+                ++groupCounts[receiver.Group];
+                groupSums[receiver.Group] += receiver.LogLuminance;
+                meanLog += receiver.LogLuminance;
+            }
+            float intensityScale = (float)Math.Exp(meanLog / receivers.Count);
+            var signal = new float[receivers.Count];
+            double totalVariance = 0.0;
+            for (int j = 0; j < receivers.Count; ++j)
+            {
+                var receiver = receivers[j];
+                double centered = receiver.LogLuminance - groupSums[receiver.Group] / groupCounts[receiver.Group];
+                signal[j] = (float)centered;
                 totalVariance += centered * centered;
             }
             if (totalVariance <= 1e-12)
@@ -85,7 +153,8 @@ namespace GaussianSplatting.Editor
                 return;
             }
 
-            // Centering eliminates the free intercept. Unit-norm columns give comparable OMP scores.
+            // Project the transport columns off the same albedo intercepts as the signal before OMP.
+            var visibility = new GSLuminanceGrid.Visibility(grid);
             var columns = new float[count][];
             var norms = new double[count];
             var cross = new double[count];
@@ -93,37 +162,53 @@ namespace GaussianSplatting.Editor
             for (int k = 0; k < count; ++k)
             {
                 var report = candidates[k].Report;
-                float epsilon = Mathf.Max(0.1f, report.e1 * 0.5f);
+                float epsilon = Mathf.Max(0.25f, report.e1 * 0.5f);
                 float epsilonSquared = epsilon * epsilon;
+                // Keep the glowing housing and the receiver's own splats out of the occlusion test.
+                float sourceClearance = Mathf.Max(0.30f, 0.5f * report.e1 + grid.VoxelSize);
                 var column = columns[k] = new float[receivers.Count];
-                double sum = 0;
+                Array.Clear(groupSums, 0, groups);
                 for (int j = 0; j < column.Length; ++j)
                 {
-                    float squaredDistance = (receivers[j].position - report.position).sqrMagnitude;
-                    float feature = squaredDistance <= 16f ? 1f / (squaredDistance + epsilonSquared) : 0f;
+                    var receiver = receivers[j];
+                    Vector3 delta = receiver.Position - report.position;
+                    float squaredDistance = delta.sqrMagnitude;
+                    if (squaredDistance >= 16f)
+                        continue;
+                    ++report.receiversInRange;
+                    if (visibility.Blocked(report.position, receiver.Position, sourceClearance, grid.VoxelSize * 1.5f))
+                        continue;
+                    ++report.visibleReceivers;
+                    float cosine = receiver.Axis < 3 && squaredDistance > 0f
+                        ? Mathf.Abs(delta[receiver.Axis]) / Mathf.Sqrt(squaredDistance) : 0.5f;
+                    float transport = Mathf.Clamp01((16f - squaredDistance) / 4f) * cosine / (squaredDistance + epsilonSquared);
+                    // An additive light produces diminishing contrast in log luminance near its core.
+                    float feature = Mathf.Log(1f + transport);
                     column[j] = feature;
-                    sum += feature;
+                    groupSums[receiver.Group] += feature;
                 }
-                double columnMean = sum / column.Length;
                 double normSquared = 0;
                 for (int j = 0; j < column.Length; ++j)
                 {
-                    double centered = column[j] - columnMean;
+                    int group = receivers[j].Group;
+                    double centered = column[j] - groupSums[group] / groupCounts[group];
                     column[j] = (float)centered;
                     normSquared += centered * centered;
                 }
                 if (normSquared <= 1e-12)
                 {
                     blocked[k] = true;
-                    report.rejectReason = "constantFeature";
+                    report.rejectReason = report.receiversInRange == 0 ? "noReceiversInRange" :
+                        report.visibleReceivers == 0 ? "occluded" : "constantFeature";
                     continue;
                 }
                 double norm = norms[k] = Math.Sqrt(normSquared);
                 for (int j = 0; j < column.Length; ++j)
                 {
                     column[j] = (float)(column[j] / norm);
-                    cross[k] += column[j] * (receivers[j].luminance - mean);
+                    cross[k] += column[j] * signal[j];
                 }
+                report.correlation = (float)(cross[k] / Math.Sqrt(totalVariance));
             }
 
             var selected = new List<int>(budget);
@@ -131,9 +216,10 @@ namespace GaussianSplatting.Editor
             var gram = new double[budget, budget];
             var rhs = new double[budget];
             var coefficients = Array.Empty<double>();
-            double explained = 0;
-            for (int slot = 0; slot < budget; ++slot)
+            double explained = 0, firstGain = 0;
+            while (selected.Count < budget)
             {
+                int slot = selected.Count;
                 int winner = -1;
                 double best = 0;
                 for (int k = 0; k < count; ++k)
@@ -143,9 +229,15 @@ namespace GaussianSplatting.Editor
                     double correlation = cross[k];
                     for (int s = 0; s < slot; ++s)
                         correlation -= selectedRows[s][k] * coefficients[s];
-                    if (correlation > best)
+                    var candidate = candidates[k].Report;
+                    candidate.residualCorrelation = (float)(correlation / Math.Sqrt(Math.Max(totalVariance - explained, 1e-12)));
+                    // Weight the positive correlation by the squared fixture prior before converting to R².
+                    double weightedCorrelation = Math.Max(0, correlation) * candidate.fixturePrior * candidate.fixturePrior;
+                    double score = weightedCorrelation * weightedCorrelation / totalVariance;
+                    candidate.selectionScore = (float)score;
+                    if (score > best)
                     {
-                        best = correlation;
+                        best = score;
                         winner = k;
                     }
                 }
@@ -153,7 +245,6 @@ namespace GaussianSplatting.Editor
                     break;
 
                 var report = candidates[winner].Report;
-                report.correlation = (float)Math.Min(1.0, best / Math.Sqrt(Math.Max(totalVariance - explained, 1e-12)));
                 rhs[slot] = cross[winner];
                 gram[slot, slot] = Dot(columns[winner], columns[winner]);
                 for (int s = 0; s < slot; ++s)
@@ -162,19 +253,24 @@ namespace GaussianSplatting.Editor
                 if (!SolveNnls(gram, rhs, slot + 1, out var trial))
                 {
                     report.rejectReason = "degenerateFit";
-                    break;
+                    blocked[winner] = true;
+                    continue;
                 }
 
                 double trialExplained = 0;
                 for (int s = 0; s < trial.Length; ++s)
                     trialExplained += trial[s] * rhs[s];
-                report.rSquaredGain = (float)((trialExplained - explained) / totalVariance);
-                if (report.rSquaredGain < 0.003f)
+                double gain = (trialExplained - explained) / totalVariance;
+                report.rSquaredGain = (float)gain;
+                if (gain <= 1e-8 || gain < minRelativeGain * firstGain)
                 {
                     report.rejectReason = "insufficientRSquaredGain";
-                    break;
+                    blocked[winner] = true;
+                    continue;
                 }
 
+                if (slot == 0)
+                    firstGain = gain;
                 report.rejectReason = null;
                 report.ompRank = slot + 1;
                 explained = trialExplained;
@@ -204,7 +300,8 @@ namespace GaussianSplatting.Editor
                 int k = selected[s];
                 var candidate = candidates[k];
                 var report = candidate.Report;
-                report.b = (float)(coefficients[s] / norms[k]);
+                // Convert fractional log-shading amplitude back to an approximate linear intensity.
+                report.b = (float)(coefficients[s] / norms[k]) * intensityScale;
                 if (report.b <= 0f)
                 {
                     report.rejectReason = "zeroCoefficient";
