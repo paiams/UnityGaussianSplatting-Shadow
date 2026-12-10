@@ -231,12 +231,14 @@ namespace GaussianSplatting.Editor
                         probes[i] = CaptureProbe(points[i], resolution, sceneBounds, selected, revisions, solidAngles, buffers, target, readback);
                 }
 
-                var emissive = ReadEmissiveSplats(selected, revisions);
+                var luminanceGrid = new GSLuminanceGrid(playableBounds);
+                var emissive = ReadEmissiveSplats(selected, revisions, luminanceGrid);
                 CheckRevisions(selected, revisions);
                 return new GSCaptureBundle
                 {
                     Probes = probes,
                     EmissiveSplats = emissive,
+                    LuminanceGrid = luminanceGrid,
                     SceneBounds = sceneBounds,
                     PlayableBounds = playableBounds,
                     SourceRevisionHash = revisionHash
@@ -323,37 +325,53 @@ namespace GaussianSplatting.Editor
             };
         }
 
-        static GSEmissiveSplatPoint[] ReadEmissiveSplats(IReadOnlyList<GaussianSplatRenderer> sources, IReadOnlyList<int> revisions)
+        static GSEmissiveSplatPoint[] ReadEmissiveSplats(IReadOnlyList<GaussianSplatRenderer> sources, IReadOnlyList<int> revisions,
+            GSLuminanceGrid luminanceGrid)
         {
             var brightest = new List<GSEmissiveSplatPoint>(MaxEmissiveSplats * 2);
-            float threshold = MinEmissiveLuminance;
+            float threshold = 0f;
             void Trim()
             {
-                brightest.Sort((a, b) => b.Luminance.CompareTo(a.Luminance));
+                brightest.Sort((a, b) => CandidateScore(b).CompareTo(CandidateScore(a)));
                 if (brightest.Count > MaxEmissiveSplats)
                     brightest.RemoveRange(MaxEmissiveSplats, brightest.Count - MaxEmissiveSplats);
                 if (brightest.Count == MaxEmissiveSplats)
-                    threshold = brightest[MaxEmissiveSplats - 1].Luminance;
+                    threshold = CandidateScore(brightest[MaxEmissiveSplats - 1]);
             }
 
             for (int i = 0; i < sources.Count; ++i)
             {
                 CheckRevisions(sources, revisions);
-                sources[i].EditorReadSplats(revisions[i], MinEmissiveOpacity, (position, color, opacity, radius) =>
+                sources[i].EditorReadSplats(revisions[i], MinEmissiveOpacity, (position, color, opacity, radius, shRange) =>
                 {
                     float luminance = 0.2126f * color.r + 0.7152f * color.g + 0.0722f * color.b;
-                    if (luminance <= threshold)
+                    if (!float.IsFinite(luminance) || !math.all(math.isfinite((float3)position)))
                         return;
-                    brightest.Add(new GSEmissiveSplatPoint
+                    luminanceGrid.Accumulate(position, luminance, opacity);
+                    var splat = new GSEmissiveSplatPoint
                     {
-                        WorldPosition = position, LinearColor = color, Luminance = luminance, Opacity = opacity, Radius = radius
-                    });
+                        WorldPosition = position, LinearColor = color, Luminance = luminance, Opacity = opacity, Radius = radius,
+                        ShAcRange = shRange
+                    };
+                    if (CandidateScore(splat) <= threshold)
+                        return;
+                    brightest.Add(splat);
                     if (brightest.Count == MaxEmissiveSplats * 2)
                         Trim();
                 });
             }
             Trim();
             return brightest.ToArray();
+
+            static float CandidateScore(GSEmissiveSplatPoint splat)
+            {
+                Color color = splat.LinearColor;
+                float peak = color.maxColorComponent;
+                float value = splat.Luminance > MinEmissiveLuminance ? splat.Luminance : 0f;
+                if (peak >= 0.8f && Mathf.Min(color.r, Mathf.Min(color.g, color.b)) <= 0.35f * peak)
+                    value = Mathf.Max(value, 0.5f * peak);
+                return value * Mathf.Lerp(0.65f, 1f, splat.DcDominance);
+            }
         }
     }
 }

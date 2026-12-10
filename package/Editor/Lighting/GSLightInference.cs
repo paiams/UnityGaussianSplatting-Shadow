@@ -52,8 +52,10 @@ namespace GaussianSplatting.Editor
         sealed class SplatCluster
         {
             public Vector3 Position, Color, Spread;
-            public float Score, Brightness, Radius;
+            public float Score, Brightness, Radius, DcDominance, ShellContrast, ShellPeak, LateralSpread, EmitterQuality;
             public int Count;
+            public List<Peak> Sightings;
+            public float Footprint => Spread.magnitude + Radius;
         }
 
         sealed class Source
@@ -86,7 +88,7 @@ namespace GaussianSplatting.Editor
             float scale = Mathf.Max(0.5f, playable.extents.magnitude);
             float minBaseline = Mathf.Max(0.04f, scale * 0.015f);
             float voxelSize = Mathf.Max(0.04f, scale * 0.035f);
-            var clusters = ClusterSplats(capture.EmissiveSplats, playable.center, voxelSize);
+            var clusters = ClusterSplats(capture.EmissiveSplats, playable.center, voxelSize, capture.LuminanceGrid, out var support);
             Bounds localBounds = capture.SceneBounds.size.sqrMagnitude > 0f ? capture.SceneBounds : playable;
             localBounds.Expand(Mathf.Max(0.25f, scale * 0.2f));
 
@@ -116,6 +118,8 @@ namespace GaussianSplatting.Editor
                 outdoor += (directional.BeyondScene ? 0.75f : 0.38f) * directional.Confidence;
             result.OutdoorConfidence = Mathf.Clamp01(outdoor);
             result.IsOutdoor = result.OutdoorConfidence >= 0.5f;
+            if (result.IsOutdoor)
+                clusters.RemoveAll(c => c.Footprint > 2.5f * voxelSize);
 
             var usedPeaks = new HashSet<Peak>();
             var usedClusters = new HashSet<SplatCluster>();
@@ -134,12 +138,22 @@ namespace GaussianSplatting.Editor
 
             int pointBudget = Mathf.Clamp(settings.maxPointLights, 0, 16);
             int spotBudget = Mathf.Clamp(settings.maxSpotLights, 0, 16);
-            var locals = FindLocalSources(probes, usedPeaks, clusters, localBounds, minBaseline, voxelSize);
             foreach (var cluster in clusters)
             {
-                if (cluster.Count < 3 || cluster.Brightness < Mathf.Max(0.25f, sceneLuminance * 1.6f))
+                cluster.Sightings = MatchPeaks(probes, cluster.Position, null, usedPeaks);
+                cluster.EmitterQuality = result.IsOutdoor ? 1f : EmitterQuality(cluster, voxelSize, capture.LuminanceGrid, probes.Count);
+            }
+            var locals = FindLocalSources(probes, usedPeaks, clusters, localBounds, minBaseline, voxelSize,
+                playable.center, result.IsOutdoor ? null : support);
+            foreach (var cluster in clusters)
+            {
+                bool chromaticEmitter = !result.IsOutdoor && cluster.ShellContrast >= 1.45f &&
+                    Mathf.Min(cluster.Color.x, cluster.Color.y, cluster.Color.z) <= 0.35f &&
+                    cluster.Brightness >= Mathf.Max(0.07f, sceneLuminance * 0.75f);
+                if (cluster.Count < 3 || cluster.EmitterQuality <= 0f ||
+                    (!chromaticEmitter && cluster.Brightness < Mathf.Max(0.25f, sceneLuminance * 1.6f)))
                     continue;
-                var sightings = MatchPeaks(probes, cluster.Position, null, usedPeaks);
+                var sightings = cluster.Sightings;
                 locals.Add(new Source
                 {
                     Peaks = sightings, Cluster = cluster, Position = cluster.Position,
@@ -148,16 +162,25 @@ namespace GaussianSplatting.Editor
                 });
             }
 
+            foreach (var source in locals)
+            {
+                if (source.Cluster == null)
+                    continue;
+                source.Score *= source.Cluster.EmitterQuality;
+                source.Confidence *= source.Cluster.EmitterQuality;
+            }
             locals.Sort((a, b) => b.Score.CompareTo(a.Score));
-            var placedPositions = new List<Vector3>();
+            var placedSources = new List<Source>();
             float minSourceSeparation = Mathf.Max(0.45f, 2f * voxelSize);
             foreach (var source in locals)
             {
                 if (pointBudget == 0 && spotBudget == 0)
                     break;
-                if ((source.Cluster != null && usedClusters.Contains(source.Cluster)) || source.Peaks.Exists(usedPeaks.Contains))
+                if (source.Cluster != null && usedClusters.Contains(source.Cluster))
                     continue;
-                if (placedPositions.Exists(p => Vector3.Distance(p, source.Position) < minSourceSeparation))
+                if ((result.IsOutdoor || source.Cluster == null) && source.Peaks.Exists(usedPeaks.Contains))
+                    continue;
+                if (placedSources.Exists(p => Suppresses(p, source, minSourceSeparation, !result.IsOutdoor)))
                     continue;
                 bool spot = IsCeilingFixture(source.Cluster, playable, probes);
                 if (spot ? spotBudget == 0 : pointBudget == 0)
@@ -166,11 +189,20 @@ namespace GaussianSplatting.Editor
                     --spotBudget;
                 else
                     --pointBudget;
+                if (!result.IsOutdoor && source.Cluster != null)
+                    source.Peaks = source.Peaks.FindAll(p => !usedPeaks.Contains(p));
                 result.Lights.Add(BuildLight(source, spot ? LightType.Spot : LightType.Point, scale, strongest, settings));
-                placedPositions.Add(source.Position);
+                placedSources.Add(source);
                 usedPeaks.UnionWith(source.Peaks);
                 if (source.Cluster != null)
                     usedClusters.Add(source.Cluster);
+            }
+
+            if (!result.IsOutdoor && result.Lights.Count > 1)
+            {
+                float energyScale = 1f / Mathf.Sqrt(result.Lights.Count);
+                foreach (var light in result.Lights)
+                    light.RelativeIntensity *= energyScale;
             }
 
             if (probes.Exists(p => p.Peaks.Exists(peak => !usedPeaks.Contains(peak))))
@@ -365,7 +397,7 @@ namespace GaussianSplatting.Editor
                     continue;
 
                 // A compact emitter on the sampled rays can look parallel with a short baseline.
-                if (clusters.Exists(c => c.Count >= 3 && matches.TrueForAll(p =>
+                if (clusters.Exists(c => c.Count >= 3 && c.Footprint <= 2.5f * voxelSize && matches.TrueForAll(p =>
                 {
                     Vector3 delta = c.Position - p.Probe.Data.WorldPosition;
                     return Vector3.Dot(delta, p.Bearing) > 0f && Vector3.Cross(delta, p.Bearing).magnitude <=
@@ -395,7 +427,7 @@ namespace GaussianSplatting.Editor
         }
 
         static List<Source> FindLocalSources(List<Probe> probes, HashSet<Peak> used, List<SplatCluster> clusters,
-            Bounds bounds, float minBaseline, float voxelSize)
+            Bounds bounds, float minBaseline, float voxelSize, Vector3 origin, Dictionary<Vector3Int, SplatCluster> support)
         {
             var sources = new List<Source>();
             for (int i = 0; i < probes.Count; ++i)
@@ -431,11 +463,17 @@ namespace GaussianSplatting.Editor
                     if (error >= 1f)
                         continue;
 
-                    var cluster = NearbyCluster(clusters, position, 3f * voxelSize);
+                    SplatCluster cluster = null;
+                    support?.TryGetValue(Vector3Int.FloorToInt((position - origin) / voxelSize), out cluster);
+                    cluster ??= NearbyCluster(clusters, position, 3f * voxelSize);
                     if (cluster == null && (!bounds.Contains(position) || (clusters.Count > 0 && matches.Count < 3)))
                         continue;
                     if (cluster != null)
+                    {
+                        if (cluster.EmitterQuality <= 0f)
+                            continue;
                         position = Vector3.Lerp(position, cluster.Position, 0.85f);
+                    }
 
                     sources.Add(new Source
                     {
@@ -537,9 +575,11 @@ namespace GaussianSplatting.Editor
             return nearest;
         }
 
-        static List<SplatCluster> ClusterSplats(GSEmissiveSplatPoint[] splats, Vector3 origin, float voxelSize)
+        static List<SplatCluster> ClusterSplats(GSEmissiveSplatPoint[] splats, Vector3 origin, float voxelSize,
+            GSLuminanceGrid luminanceGrid, out Dictionary<Vector3Int, SplatCluster> support)
         {
             var clusters = new List<SplatCluster>();
+            support = new Dictionary<Vector3Int, SplatCluster>();
             if (splats == null || splats.Length == 0)
                 return clusters;
 
@@ -555,15 +595,18 @@ namespace GaussianSplatting.Editor
             }
 
             var pending = new Queue<Vector3Int>();
-            var visited = new HashSet<Vector3Int>();
+            var core = new HashSet<Vector3Int>();
             foreach (var seed in voxels.Keys)
             {
-                if (!visited.Add(seed))
+                if (support.ContainsKey(seed))
                     continue;
+                var cluster = new SplatCluster();
+                support.Add(seed, cluster);
                 Vector3 anchor = voxels[seed][0].WorldPosition;
-                Vector3 center = Vector3.zero, square = Vector3.zero, color = Vector3.zero;
-                float energy = 0f, opacity = 0f, radius = 0f;
+                Vector3 center = Vector3.zero, square = Vector3.zero, cross = Vector3.zero, color = Vector3.zero;
+                float energy = 0f, opacity = 0f, radius = 0f, dominance = 0f;
                 int count = 0;
+                core.Clear();
                 pending.Enqueue(seed);
                 while (pending.Count > 0)
                 {
@@ -575,10 +618,14 @@ namespace GaussianSplatting.Editor
                         float weight = alpha * splat.Luminance;
                         center += offset * weight;
                         square += Vector3.Scale(offset, offset) * weight;
+                        cross += new Vector3(offset.x * offset.y, offset.y * offset.z, offset.z * offset.x) * weight;
                         color += Chromaticity(Rgb(splat.LinearColor)) * weight;
                         radius += Positive(splat.Radius) * weight;
+                        dominance += splat.DcDominance * weight;
                         opacity += alpha;
                         energy += weight;
+                        if (luminanceGrid != null)
+                            core.Add(luminanceGrid.Key(splat.WorldPosition));
                         ++count;
                     }
                     for (int z = -1; z <= 1; ++z)
@@ -586,26 +633,70 @@ namespace GaussianSplatting.Editor
                     for (int x = -1; x <= 1; ++x)
                     {
                         var neighbor = key + new Vector3Int(x, y, z);
-                        if (voxels.ContainsKey(neighbor) && visited.Add(neighbor))
+                        if (voxels.ContainsKey(neighbor) && support.TryAdd(neighbor, cluster))
                             pending.Enqueue(neighbor);
                     }
                 }
 
                 center /= energy;
                 radius /= energy;
-                Vector3 variance = square / energy - Vector3.Scale(center, center);
-                var spread = new Vector3(Mathf.Sqrt(Mathf.Max(0f, variance.x)),
-                    Mathf.Sqrt(Mathf.Max(0f, variance.y)), Mathf.Sqrt(Mathf.Max(0f, variance.z)));
-                float footprint = spread.magnitude + radius;
-                if (footprint > 2.5f * voxelSize)
-                    continue;
-                clusters.Add(new SplatCluster
-                {
-                    Position = anchor + center, Color = Chromaticity(color), Spread = spread, Radius = radius,
-                    Count = count, Score = energy / (1f + footprint / voxelSize), Brightness = energy / opacity
-                });
+                Vector3 variance = Vector3.Max(Vector3.zero, square / energy - Vector3.Scale(center, center));
+                Vector3 covariance = cross / energy - new Vector3(center.x * center.y, center.y * center.z, center.z * center.x);
+                // The covariance's second invariant vanishes for a line, even when the tube crosses voxel axes.
+                float lateralVariance = variance.x * variance.y + variance.y * variance.z + variance.z * variance.x - covariance.sqrMagnitude;
+                cluster.LateralSpread = Mathf.Sqrt(Mathf.Max(0f, lateralVariance) /
+                    Mathf.Max(0.00001f, variance.x + variance.y + variance.z));
+                cluster.Position = anchor + center;
+                cluster.Color = Chromaticity(color);
+                cluster.Spread = new Vector3(Mathf.Sqrt(variance.x), Mathf.Sqrt(variance.y), Mathf.Sqrt(variance.z));
+                cluster.Radius = radius;
+                cluster.Count = count;
+                cluster.Score = energy / (1f + cluster.Footprint / voxelSize);
+                cluster.Brightness = energy / opacity;
+                cluster.DcDominance = dominance / energy;
+                if (luminanceGrid != null)
+                    cluster.ShellContrast = luminanceGrid.ShellContrast(core, cluster.Brightness, out cluster.ShellPeak);
+                clusters.Add(cluster);
             }
             return clusters;
+        }
+
+        static float EmitterQuality(SplatCluster cluster, float voxelSize, GSLuminanceGrid grid, int probeCount)
+        {
+            float contextSize = grid?.VoxelSize ?? voxelSize;
+            bool broad = cluster.LateralSpread + cluster.Radius > Mathf.Max(voxelSize, 0.5f * contextSize);
+            float maxFootprint = Mathf.Max(2.5f * voxelSize, (broad ? 1f : 2f) * contextSize);
+            float minContrast = broad ? 1.45f : 1.25f;
+            if (cluster.DcDominance < 0.45f || cluster.Footprint > maxFootprint ||
+                (cluster.ShellContrast > 0f && cluster.ShellContrast < minContrast) ||
+                (broad && cluster.Brightness < 1.15f * cluster.ShellPeak))
+                return 0f;
+
+            float stability = 1f;
+            // View directions with little angular separation provide weak evidence of isotropy.
+            for (int i = 0; i < cluster.Sightings.Count; ++i)
+            for (int j = 0; j < i; ++j)
+            {
+                Peak a = cluster.Sightings[i], b = cluster.Sightings[j];
+                float angle = Vector3.Angle(a.Bearing, b.Bearing);
+                float ratio = Mathf.Min(a.Brightness, b.Brightness) / Mathf.Max(a.Brightness, b.Brightness);
+                stability = Mathf.Min(stability, Mathf.Lerp(1f, ratio, Mathf.InverseLerp(3f, 25f, angle)));
+            }
+            if (stability < 0.35f)
+                return 0f;
+            if (cluster.Sightings.Count == 1 && probeCount > 1)
+                stability *= 0.85f;
+
+            float contrast = cluster.ShellContrast > 0f ? Mathf.InverseLerp(1f, 1.65f, cluster.ShellContrast) : 0.6f;
+            return Mathf.Lerp(0.5f, 1f, cluster.DcDominance) * Mathf.Lerp(0.65f, 1f, contrast) * stability;
+        }
+
+        static bool Suppresses(Source placed, Source candidate, float minSeparation, bool useFootprint)
+        {
+            float separation = minSeparation;
+            if (useFootprint && placed.Cluster != null && candidate.Cluster != null)
+                separation = Mathf.Clamp(placed.Cluster.Footprint + candidate.Cluster.Footprint, minSeparation, 2f * minSeparation);
+            return (placed.Position - candidate.Position).sqrMagnitude < separation * separation;
         }
 
         static bool IsCeilingFixture(SplatCluster cluster, Bounds playable, List<Probe> probes)

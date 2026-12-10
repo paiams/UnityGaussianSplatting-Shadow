@@ -74,7 +74,7 @@ namespace GaussianSplatting.Editor
         };
     }
 
-    /// <summary>A bright SH0 sample, with source opacity and an estimated world-space scale radius.</summary>
+    /// <summary>A bright SH0 sample with opacity, scale radius, and higher-order SH magnitude.</summary>
     public struct GSEmissiveSplatPoint
     {
         public Vector3 WorldPosition;
@@ -82,12 +82,58 @@ namespace GaussianSplatting.Editor
         public float Luminance;
         public float Opacity;
         public float Radius;
+        public float ShAcRange;
+
+        internal float DcDominance => ShAcRange > 0f ? Mathf.Clamp01(Luminance / (Luminance + 1.5f * ShAcRange)) : 1f;
+    }
+
+    internal sealed class GSLuminanceGrid
+    {
+        readonly Vector3 m_Origin;
+        readonly Dictionary<Vector3Int, Vector2> m_Voxels = new();
+        internal readonly float VoxelSize;
+
+        internal GSLuminanceGrid(Bounds playable)
+        {
+            m_Origin = playable.center;
+            VoxelSize = Mathf.Clamp(playable.extents.magnitude * 0.05f, 0.25f, 0.5f);
+        }
+
+        internal Vector3Int Key(Vector3 position) => Vector3Int.FloorToInt((position - m_Origin) / VoxelSize);
+
+        internal void Accumulate(Vector3 position, float luminance, float opacity)
+        {
+            var key = Key(position);
+            m_Voxels.TryGetValue(key, out Vector2 sums);
+            m_Voxels[key] = sums + new Vector2(luminance * opacity, opacity);
+        }
+
+        internal float ShellContrast(HashSet<Vector3Int> core, float luminance, out float peak)
+        {
+            var occupied = new HashSet<Vector3Int>();
+            float sum = 0f;
+            peak = 0f;
+            foreach (var cell in core)
+            for (int z = -2; z <= 2; ++z)
+            for (int y = -2; y <= 2; ++y)
+            for (int x = -2; x <= 2; ++x)
+            {
+                var key = cell + new Vector3Int(x, y, z);
+                if (core.Contains(key) || !m_Voxels.TryGetValue(key, out Vector2 sums) || !occupied.Add(key))
+                    continue;
+                float sample = sums.x / sums.y;
+                sum += sample;
+                peak = Mathf.Max(peak, sample);
+            }
+            return occupied.Count > 0 ? luminance / Mathf.Max(0.00001f, sum / occupied.Count) : 0f;
+        }
     }
 
     public sealed class GSCaptureBundle
     {
         public GSProbeCubemapData[] Probes;
         public GSEmissiveSplatPoint[] EmissiveSplats;
+        internal GSLuminanceGrid LuminanceGrid;
         public Bounds SceneBounds;
         public Bounds PlayableBounds;
         public int SourceRevisionHash;
