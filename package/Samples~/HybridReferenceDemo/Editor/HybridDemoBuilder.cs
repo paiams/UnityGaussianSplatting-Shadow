@@ -89,24 +89,24 @@ namespace GaussianSplatting.HybridDemo.Editor
                     if (backdropSourcePath == null)
                     {
                         // Align the Niantic scan's ground with the demo floor.
-                        backdropTransform.localPosition = new Vector3(0f, 2.65f, 4.8f);
+                        backdropTransform.localPosition = new Vector3(0f, 2.52f, 4.8f);
                         backdropTransform.localScale = Vector3.one * 3f;
                     }
                 }
 
                 rig.collisionFloor = CreateChild(parent, "Collision Floor", Vector3.down * 0.1f).gameObject;
                 rig.collisionFloor.AddComponent<BoxCollider>().size = new Vector3(8f, 0.2f, 6f);
-                rig.canopyAnchor = CreateChild(parent, "Under Canopy", new Vector3(-1.25f, 0f, 0.35f));
-                rig.clearingAnchor = CreateChild(parent, "Sunlit Clearing", new Vector3(1.25f, 0f, -0.25f));
-                var facing = Quaternion.Euler(0f, 40f, 0f);
-                rig.canopyAnchor.localRotation = rig.clearingAnchor.localRotation = facing;
+                rig.canopyAnchor = CreateChild(parent, "Under Canopy", new Vector3(-1.15f, 0f, 1.15f));
+                rig.clearingAnchor = CreateChild(parent, "Sunlit Clearing", new Vector3(1.05f, 0f, -0.55f));
+                rig.canopyAnchor.localRotation = Quaternion.Euler(0f, 35f, 0f);
+                rig.clearingAnchor.localRotation = Quaternion.Euler(0f, -35f, 0f);
 
                 var characterMaterial = rig.CreateCharacterMaterial();
                 Undo.RegisterCreatedObjectUndo(characterMaterial, UndoName);
                 rig.walker = HybridDemoWalker.BuildArticulatedCharacter(parent, characterMaterial, out var flashlightMount);
 
                 rig.proxyCanopyBlocker = CreateProxy(parent, "Proxy Canopy Blocker", PrimitiveType.Cube,
-                    new Vector3(-0.45f, 2.45f, -0.42f), new Vector3(1.9f, 0.25f, 1.75f));
+                    new Vector3(-0.15f, 2.1f, 0.90f), new Vector3(1.4f, 1.6f, 1.2f));
                 var blocker = rig.proxyCanopyBlocker.GetComponent<MeshRenderer>();
                 blocker.sharedMaterial = characterMaterial;
                 blocker.shadowCastingMode = ShadowCastingMode.ShadowsOnly;
@@ -124,17 +124,19 @@ namespace GaussianSplatting.HybridDemo.Editor
                 receiver.shadowCastingMode = ShadowCastingMode.Off;
                 receiver.receiveShadows = true;
 
-                rig.directionalSunLight = CreateLight(parent, "Demo Sun", LightType.Directional, new Vector3(61f, -46f, 0f));
+                rig.directionalSunLight = CreateLight(parent, "Demo Sun", LightType.Directional, new Vector3(34f, -75f, 0f));
                 GSProbeHdrpAdapter.ApplyLightIntensity(rig.directionalSunLight, LightType.Directional, 1.2f, new Color(1f, 0.88f, 0.71f));
-                rig.shoulderSpotLight = CreateLight(flashlightMount, "Shoulder Spotlight", LightType.Spot, new Vector3(11f, -12f, 0f));
-                rig.shoulderSpotLight.range = 6f;
-                rig.shoulderSpotLight.spotAngle = 42f;
-                GSProbeHdrpAdapter.ApplyLightIntensity(rig.shoulderSpotLight, LightType.Spot, 1.6f, new Color(1f, 0.48f, 0.13f));
+                rig.shoulderSpotLight = CreateLight(flashlightMount, "Shoulder Spotlight", LightType.Spot, new Vector3(18f, 0f, 0f));
+                rig.shoulderSpotLight.range = 8f;
+                rig.shoulderSpotLight.spotAngle = 48f;
+                GSProbeHdrpAdapter.ApplyLightIntensity(rig.shoulderSpotLight, LightType.Spot, 8f, new Color(1f, 0.45f, 0.08f));
 
                 rig.shadowRenderer = shadow;
                 if (!shadow)
                 {
                     rig.shadowRenderer = root.AddComponent<GaussianSplatShadowRenderer>();
+                    rig.shadowRenderer.directionalShadowDistance = 20f;
+                    rig.shadowRenderer.meshShadowStrength = 0.85f;
                     rig.shadowRenderer.shadowCubemapResolution = 512;
                 }
 
@@ -143,8 +145,8 @@ namespace GaussianSplatting.HybridDemo.Editor
                 rig.reflectionProbe.size = new Vector3(8f, 3f, 6f);
                 rig.reflectionProbe.boxProjection = true;
 
-                var view = CreateChild(parent, "Demo Camera", new Vector3(3.4f, 2.65f, -5.5f));
-                view.rotation = Quaternion.LookRotation(parent.TransformPoint(new Vector3(0f, 0.95f, 0.35f)) - view.position, parent.up);
+                var view = CreateChild(parent, "Demo Camera", new Vector3(0.6f, 3.2f, -5.4f));
+                view.rotation = Quaternion.LookRotation(parent.TransformPoint(new Vector3(0f, 0.88f, 0.35f)) - view.position, parent.up);
                 rig.demoCamera = view.gameObject.AddComponent<Camera>();
                 rig.demoCamera.fieldOfView = 39f;
                 rig.demoCamera.clearFlags = CameraClearFlags.SolidColor;
