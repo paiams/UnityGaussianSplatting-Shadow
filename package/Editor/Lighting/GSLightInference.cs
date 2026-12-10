@@ -110,14 +110,21 @@ namespace GaussianSplatting.Editor
             outdoor /= probeCount;
             if (upward < 0.25f)
                 result.Warnings.Add("Upward coverage is below 25%. Missing sky or ceiling data can make the lighting estimate incomplete.");
-            if (baseline < minBaseline)
-                result.Warnings.Add("The sampled probes are too close together for reliable triangulation.");
-
             var directional = FindDirectional(probes, clusters, localBounds, voxelSize, minBaseline);
             if (directional != null && directional.Peaks.Count >= 2)
                 outdoor += (directional.BeyondScene ? 0.75f : 0.38f) * directional.Confidence;
             result.OutdoorConfidence = Mathf.Clamp01(outdoor);
             result.IsOutdoor = result.OutdoorConfidence >= 0.5f;
+            int pointBudget = Mathf.Clamp(settings.maxPointLights, 0, 16);
+            int spotBudget = Mathf.Clamp(settings.maxSpotLights, 0, 16);
+            if (!result.IsOutdoor && capture.RadianceGrid?.RadianceVoxels.Count > 0)
+            {
+                GSIndoorLightInference.Infer(capture.RadianceGrid, pointBudget, spotBudget, settings, result);
+                result.AmbientSH = ProjectAmbientSH(capture.Probes, result.Lights, grids);
+                return result;
+            }
+            if (baseline < minBaseline)
+                result.Warnings.Add("The sampled probes are too close together for reliable triangulation.");
             if (result.IsOutdoor)
                 clusters.RemoveAll(c => c.Footprint > 2.5f * voxelSize);
 
@@ -136,8 +143,6 @@ namespace GaussianSplatting.Editor
                 usedPeaks.UnionWith(directional.Peaks);
             }
 
-            int pointBudget = Mathf.Clamp(settings.maxPointLights, 0, 16);
-            int spotBudget = Mathf.Clamp(settings.maxSpotLights, 0, 16);
             foreach (var cluster in clusters)
             {
                 cluster.Sightings = MatchPeaks(probes, cluster.Position, null, usedPeaks);

@@ -21,6 +21,7 @@ namespace GaussianSplatting.Editor
 
         // The Scene view requests these bounds on repaint.
         static List<(GaussianSplatRenderer source, int revision, Matrix4x4 matrix)> s_LastBoundsSources;
+        static List<Vector3> s_LastBoundsSamples;
         static Bounds s_LastPlayableBounds;
 
         public static Bounds ComputeDefaultPlayableBounds(IReadOnlyList<GaussianSplatRenderer> sources) =>
@@ -32,22 +33,13 @@ namespace GaussianSplatting.Editor
             if (sceneBounds.size.x <= MaxPlayableSize && sceneBounds.size.y <= MaxPlayableSize && sceneBounds.size.z <= MaxPlayableSize)
                 return sceneBounds;
 
-            var active = sources.Distinct().Where(source => source != null && source.isActiveAndEnabled && source.HasValidRenderSetup)
-                .Select(source => (source, revision: source.EditorSourceRevision, matrix: source.transform.localToWorldMatrix)).ToList();
-            if (s_LastBoundsSources != null && active.SequenceEqual(s_LastBoundsSources))
+            var samples = GetBoundsSamples(sources);
+            if (s_LastPlayableBounds.size.sqrMagnitude > 0f)
                 return s_LastPlayableBounds;
+            if (s_LastBoundsSources.Count == 0)
+                return sceneBounds;
 
-            var samples = new List<Vector3>(MaxBoundsSamples);
-            int remaining = MaxBoundsSamples;
-            for (int i = 0; i < active.Count; ++i)
-            {
-                var (source, _, matrix) = active[i];
-                int sampleCount = Mathf.Min(source.splatCount, remaining / (active.Count - i));
-                remaining -= sampleCount;
-                ReadBoundsSamples(source, matrix, sampleCount, samples);
-            }
-
-            Bounds playable = new Bounds(active[0].source.transform.position, Vector3.Min(sceneBounds.size, Vector3.one * 16f));
+            Bounds playable = new Bounds(s_LastBoundsSources[0].source.transform.position, Vector3.Min(sceneBounds.size, Vector3.one * 16f));
             if (samples.Count > 0)
             {
                 var values = new float[samples.Count];
@@ -67,8 +59,51 @@ namespace GaussianSplatting.Editor
             }
 
             s_LastPlayableBounds = NonDegenerateBounds(playable);
-            s_LastBoundsSources = active;
             return s_LastPlayableBounds;
+        }
+
+        static List<Vector3> GetBoundsSamples(IReadOnlyList<GaussianSplatRenderer> sources)
+        {
+            var active = sources.Distinct().Where(source => source != null && source.isActiveAndEnabled && source.HasValidRenderSetup)
+                .Select(source => (source, revision: source.EditorSourceRevision, matrix: source.transform.localToWorldMatrix)).ToList();
+            if (s_LastBoundsSources != null && active.SequenceEqual(s_LastBoundsSources))
+                return s_LastBoundsSamples;
+            var samples = new List<Vector3>(MaxBoundsSamples);
+            int remaining = MaxBoundsSamples;
+            for (int i = 0; i < active.Count; ++i)
+            {
+                var (source, _, matrix) = active[i];
+                int sampleCount = Mathf.Min(source.splatCount, remaining / (active.Count - i));
+                remaining -= sampleCount;
+                ReadBoundsSamples(source, matrix, sampleCount, samples);
+            }
+            s_LastBoundsSources = active;
+            s_LastBoundsSamples = samples;
+            s_LastPlayableBounds = default;
+            return samples;
+        }
+
+        static GSLuminanceGrid CreateRadianceGrid(IReadOnlyList<GaussianSplatRenderer> sources)
+        {
+            var samples = GetBoundsSamples(sources);
+            if (samples.Count == 0)
+                return null;
+            var values = new float[samples.Count];
+            int trim = Mathf.FloorToInt((values.Length - 1) * 0.02f);
+            Vector3 low = default, high = default;
+            for (int axis = 0; axis < 3; ++axis)
+            {
+                for (int i = 0; i < values.Length; ++i)
+                    values[i] = samples[i][axis];
+                Array.Sort(values);
+                low[axis] = values[trim] - 0.5f;
+                high[axis] = values[values.Length - 1 - trim] + 0.5f;
+            }
+            Vector3 size = high - low;
+            if (!IsFinite(size) || size.x <= 0f || size.y <= 0f || size.z <= 0f)
+                return null;
+            float cellSize = (float)Math.Pow((double)size.x * size.y * size.z / 400000.0, 1.0 / 3.0);
+            return new GSLuminanceGrid(new Bounds(0.5f * low + 0.5f * high, size), Mathf.Clamp(cellSize, 0.08f, 0.2f));
         }
 
         static void ReadBoundsSamples(GaussianSplatRenderer source, Matrix4x4 localToWorld, int sampleCount, List<Vector3> samples)
@@ -232,13 +267,15 @@ namespace GaussianSplatting.Editor
                 }
 
                 var luminanceGrid = new GSLuminanceGrid(playableBounds);
-                var emissive = ReadEmissiveSplats(selected, revisions, luminanceGrid);
+                var radianceGrid = CreateRadianceGrid(selected);
+                var emissive = ReadEmissiveSplats(selected, revisions, luminanceGrid, radianceGrid);
                 CheckRevisions(selected, revisions);
                 return new GSCaptureBundle
                 {
                     Probes = probes,
                     EmissiveSplats = emissive,
                     LuminanceGrid = luminanceGrid,
+                    RadianceGrid = radianceGrid,
                     SceneBounds = sceneBounds,
                     PlayableBounds = playableBounds,
                     SourceRevisionHash = revisionHash
@@ -326,7 +363,7 @@ namespace GaussianSplatting.Editor
         }
 
         static GSEmissiveSplatPoint[] ReadEmissiveSplats(IReadOnlyList<GaussianSplatRenderer> sources, IReadOnlyList<int> revisions,
-            GSLuminanceGrid luminanceGrid)
+            GSLuminanceGrid luminanceGrid, GSLuminanceGrid radianceGrid)
         {
             var brightest = new List<GSEmissiveSplatPoint>(MaxEmissiveSplats * 2);
             float threshold = 0f;
@@ -342,17 +379,21 @@ namespace GaussianSplatting.Editor
             for (int i = 0; i < sources.Count; ++i)
             {
                 CheckRevisions(sources, revisions);
-                sources[i].EditorReadSplats(revisions[i], MinEmissiveOpacity, (position, color, opacity, radius, shRange) =>
+                sources[i].EditorReadSplats(revisions[i], radianceGrid == null ? MinEmissiveOpacity : 0.1f,
+                    (position, color, opacity, radius, shRange) =>
                 {
                     float luminance = 0.2126f * color.r + 0.7152f * color.g + 0.0722f * color.b;
                     if (!float.IsFinite(luminance) || !math.all(math.isfinite((float3)position)))
                         return;
-                    luminanceGrid.Accumulate(position, luminance, opacity);
                     var splat = new GSEmissiveSplatPoint
                     {
                         WorldPosition = position, LinearColor = color, Luminance = luminance, Opacity = opacity, Radius = radius,
                         ShAcRange = shRange
                     };
+                    radianceGrid?.AccumulateRadiance(splat);
+                    if (opacity < MinEmissiveOpacity)
+                        return;
+                    luminanceGrid.Accumulate(position, luminance, opacity);
                     if (CandidateScore(splat) <= threshold)
                         return;
                     brightest.Add(splat);

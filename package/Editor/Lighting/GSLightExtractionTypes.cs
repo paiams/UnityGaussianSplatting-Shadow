@@ -97,7 +97,7 @@ namespace GaussianSplatting.Editor
         }
     }
 
-    internal sealed class GSLuminanceGrid
+    internal sealed partial class GSLuminanceGrid
     {
         const float MaxCellIndex = 1.0e6f;
         readonly Vector3 m_Origin;
@@ -166,6 +166,7 @@ namespace GaussianSplatting.Editor
         public GSProbeCubemapData[] Probes;
         public GSEmissiveSplatPoint[] EmissiveSplats;
         internal GSLuminanceGrid LuminanceGrid;
+        internal GSLuminanceGrid RadianceGrid;
         public Bounds SceneBounds;
         public Bounds PlayableBounds;
         public int SourceRevisionHash;
@@ -197,5 +198,6 @@ namespace GaussianSplatting.Editor
         public float OutdoorConfidence;
         public SphericalHarmonicsL2 AmbientSH;
         public List<string> Warnings = new();
+        internal GSIndoorLightInference.Diagnostics IndoorDiagnostics;
     }
 }
