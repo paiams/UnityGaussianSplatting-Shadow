@@ -96,9 +96,9 @@ namespace GaussianSplatting.Editor
                     int slots = usedSlots.GetValueOrDefault(light.type);
                     if (slots >= LightCap(light.type))
                     {
-                        string warning = $"Existing authored lights take the available {light.type} shadow slots. '{light.name}' was created without a GS shadow entry.";
+                        light.shadows = LightShadows.None;
+                        string warning = $"'{light.name}' exceeds the QTSM {light.type} shadow limit ({LightCap(light.type)}) and was created as a non-shadow fill light.";
                         result.Warnings.Add(warning);
-                        Debug.LogWarning(warning, shadow);
                         continue;
                     }
                     usedSlots[light.type] = slots + 1;
@@ -185,17 +185,24 @@ namespace GaussianSplatting.Editor
         static List<GSExtractedLight> SelectLights(GSInferenceResult inference, List<string> warnings)
         {
             var lights = new List<GSExtractedLight>();
-            var counts = new Dictionary<LightType, int>();
+            int directionalCount = 0;
             foreach (var light in inference.Lights)
             {
                 if (light == null || !light.Accepted) continue;
-                int count = counts.GetValueOrDefault(light.Type);
-                if (count >= LightCap(light.Type))
+                if (light.Type == LightType.Directional)
                 {
-                    warnings.Add($"Skipped '{light.Label}'. The rig has reached its limit for {light.Type} lights or does not support that type.");
+                    if (directionalCount >= 1)
+                    {
+                        warnings.Add($"Skipped '{light.Label}'. Only one Directional light is supported.");
+                        continue;
+                    }
+                    directionalCount++;
+                }
+                else if (light.Type != LightType.Point && light.Type != LightType.Spot)
+                {
+                    warnings.Add($"Skipped '{light.Label}'. Unsupported light type {light.Type}.");
                     continue;
                 }
-                counts[light.Type] = count + 1;
                 lights.Add(light);
             }
             return lights;

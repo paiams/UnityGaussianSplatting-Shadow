@@ -9,5 +9,12 @@
   "repository": "github:paiams/UnityGaussianSplatting-Shadow",
   "unity": "2022.3",
   "unityRelease": "7f1",
-  "version": "2.0.0-shadow.1"
+  "version": "2.0.0-shadow.1",
+  "samples": [
+    {
+      "displayName": "Hybrid Reference Demo",
+      "description": "Playable hybrid 3DGS + Unity mesh character demo with multi-light QTSM, Shadow Catcher, dynamic spot relighting, and automated 2x3 comparison capture across BiRP, URP, and HDRP.",
+      "path": "Samples~/HybridReferenceDemo"
+    }
+  ]
 }

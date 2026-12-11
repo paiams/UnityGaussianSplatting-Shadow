@@ -53,13 +53,15 @@ float3 ComputeShadowLightFactor(int2 px, float3 linearCol)
     float darkFactor = 1.0 - smoothstep(0.02, 0.25, luma);
     if (_GSMultiLightMode != 0u)
     {
-        float catcherVis = lerp(saturate(mask.a), 1.0, preserve * darkFactor);
-        float3 catcherTint = lerp(saturate(_ShadowTintColor.rgb), float3(1, 1, 1), catcherVis);
-        float3 catcherFactor = catcherTint * catcherVis;
-        if (_QtsmParams.z < 0.5)
-            return catcherFactor;
+        if (_QtsmParams.w >= 0.5)
+        {
+            float catcherVis = lerp(saturate(mask.a), 1.0, preserve * darkFactor);
+            float3 catcherTint = lerp(saturate(_ShadowTintColor.rgb), float3(1, 1, 1), catcherVis);
+            float3 catcherFactor = catcherTint * catcherVis;
+            return catcherFactor + (_QtsmParams.z >= 0.5 ? max(mask.rgb, 0.0) : float3(0, 0, 0));
+        }
         float3 multiAmbient = lerp(ambient, max(ambient, float3(1, 1, 1)), preserve * darkFactor);
-        return (multiAmbient + max(mask.rgb, 0.0)) * catcherFactor;
+        return multiAmbient + max(mask.rgb, 0.0);
     }
     float vis = mask.r;
     bool attenuated = _PointLightAttenParams.x > 0.0;
