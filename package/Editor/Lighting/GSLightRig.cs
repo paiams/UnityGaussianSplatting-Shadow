@@ -5,6 +5,7 @@ using GaussianSplatting.Runtime;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
+using UnityEngine.Rendering;
 using UnityEngine.SceneManagement;
 using Object = UnityEngine.Object;
 using Shadow = GaussianSplatting.Runtime.GaussianSplatShadowRenderer;
@@ -89,6 +90,7 @@ namespace GaussianSplatting.Editor
                     if (entry.enabled && entry.light.isActiveAndEnabled && admitted.Add(entry.light))
                         usedSlots[entry.light.type] = usedSlots.GetValueOrDefault(entry.light.type) + 1;
 
+                inference.AmbientSH = GSLightInference.ProjectAmbientSH(capture.Probes, acceptedLights);
                 foreach (var extracted in acceptedLights)
                 {
                     var light = CreateLight(lights, extracted, settings.intensityMultiplier, capture.PlayableBounds);
@@ -102,12 +104,7 @@ namespace GaussianSplatting.Editor
                         continue;
                     }
                     usedSlots[light.type] = slots + 1;
-                    entries.Add(new Shadow.ShadowLightEntry(light)
-                    {
-                        role = extracted.Role,
-                        bakeMode = extracted.BakeMode,
-                        shadowStrength = Mathf.Clamp01(extracted.ShadowStrength)
-                    });
+                    entries.Add(CreateShadowEntry(light, extracted, inference.AmbientSH));
                 }
 
                 Undo.RegisterCompleteObjectUndo(shadow, UndoName);
@@ -119,7 +116,6 @@ namespace GaussianSplatting.Editor
                 shadow.shadowLights = entries;
                 PrefabUtility.RecordPrefabInstancePropertyModifications(shadow);
 
-                inference.AmbientSH = GSLightInference.ProjectAmbientSH(capture.Probes, acceptedLights);
                 var bakeInference = new GSInferenceResult { Lights = acceptedLights, AmbientSH = inference.AmbientSH };
                 result.ProbeResult = GSProbeBake.BakeAndApplyProbes(root.transform, probeCapture, bakeInference, settings, RigPrefix);
                 result.Warnings.AddRange(result.ProbeResult.Warnings);
@@ -206,6 +202,20 @@ namespace GaussianSplatting.Editor
                 lights.Add(light);
             }
             return lights;
+        }
+
+        internal static Shadow.ShadowLightEntry CreateShadowEntry(Light light, GSExtractedLight extracted, SphericalHarmonicsL2 ambient)
+        {
+            float luma = Shadow.ShadowLightEntry.Luminance(ambient[0, 0], ambient[1, 0], ambient[2, 0]);
+            // Use a unit reference for an empty capture; zero opts into independent shadows.
+            if (!(luma > 0f) || !float.IsFinite(luma)) luma = 1f;
+            return new Shadow.ShadowLightEntry(light)
+            {
+                role = extracted.Role,
+                bakeMode = extracted.BakeMode,
+                shadowStrength = Mathf.Clamp01(extracted.ShadowStrength),
+                catcherAmbientLuminance = extracted.Role == Shadow.ShadowLightRole.ShadowCatcher ? luma : 0f
+            };
         }
 
         static Light CreateLight(Transform parent, GSExtractedLight extracted, float intensityMultiplier, Bounds bounds)

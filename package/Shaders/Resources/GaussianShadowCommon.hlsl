@@ -37,7 +37,7 @@ float4 _GSLightPosType[GS_MAX_SHADOW_LIGHTS];
 float4 _GSLightDirSpot[GS_MAX_SHADOW_LIGHTS];
 float4 _GSLightColorStrength[GS_MAX_SHADOW_LIGHTS];
 float4 _GSLightAttenParams[GS_MAX_SHADOW_LIGHTS];
-float4 _GSLightSliceInfo[GS_MAX_SHADOW_LIGHTS];
+float4 _GSLightSliceInfo[GS_MAX_SHADOW_LIGHTS]; // QTSM base, mesh base, direct/ambient (-1: independent), role
 float4 _GSLightNearFarBias[GS_MAX_SHADOW_LIGHTS];
 float4x4 _GSProjSliceView[GS_MAX_PROJ_SLICES];
 float4x4 _GSProjSliceVP[GS_MAX_PROJ_SLICES];
@@ -638,18 +638,28 @@ float GS_EvaluateLight(uint index, float3 pos, float3 normal, float depthStdDev,
 float4 GS_EvaluateMultiLightReceiver(float3 worldPos, float3 worldNormal, float depthStdDev, float2 pixelCoord)
 {
     float4 mask = float4(0, 0, 0, 1);
+    float blocked = 0.0f;
+    float total = 1.0f; // Count the captured ambient once, even when all direct lights dim together.
     [loop]
     for (uint i = 0u; i < min(_GSMultiLightCount, (uint)GS_MAX_SHADOW_LIGHTS); ++i)
     {
         float atten, catcherAtten;
-        bool dynamicLit = _GSLightSliceInfo[i].w < 0.5f;
+        float4 slices = _GSLightSliceInfo[i];
+        bool dynamicLit = slices.w < 0.5f;
         float vis = GS_EvaluateLight(i, worldPos, worldNormal, depthStdDev, pixelCoord, true, dynamicLit, atten, catcherAtten);
         float4 color = _GSLightColorStrength[i];
         if (dynamicLit)
             mask.rgb += color.rgb * (atten * vis);
-        else
+        else if (slices.z < 0.0f)
             mask.a *= lerp(1.0f, vis, saturate(color.a * catcherAtten));
+        else if (slices.y >= 0.0f)
+        {
+            float weight = slices.z * atten;
+            blocked += weight * color.a * (1.0f - vis);
+            total += weight;
+        }
     }
+    mask.a *= 1.0f - blocked / total;
     return mask;
 }
 
