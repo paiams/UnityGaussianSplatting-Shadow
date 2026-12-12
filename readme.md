@@ -94,9 +94,13 @@ Open **Tools → Gaussian Splats → Light & Probe Auto-Extractor** or click **E
 
 Set the playable bounds, click **Analyze Scene**, and review the inferred lights before applying. **Apply to Scene** creates realtime Unity lights, adds them to `GaussianSplatShadowRenderer` as `ShadowCatcher` by default, and writes persistent Custom `ReflectionProbe` cubemaps. Applying again updates the generated rig and preserves hand-authored shadow entries. Ambient lighting (HDRI Sky in HDRP) and native `LightProbeGroup` baking are opt-in. Each Apply is a single scene Undo/Redo step. Imported cubemaps stay in the output folder so Redo can restore their references.
 
+**Apply to Scene** now weights each new `ShadowCatcher` shadow by the light reaching the surface relative to the captured ambient light. Dimming a light weakens its shadow. **Shadow Strength** sets the maximum. Weighting works even if you leave ambient lighting disabled. Existing entries, manually added lights and `AutoSceneLights` keep independent shadows. Set **Catcher Ambient Luminance** to 0 on an entry to restore that behavior.
+
 ### Hybrid Reference Demo
 
 In Package Manager, import **Samples → Hybrid Reference Demo**, then choose **Tools → Gaussian Splats → Hybrid Demo → Build Rig**. Walk a mesh character through a 3DGS backdrop and compare **Unshadowed**, **Proxy-Only**, and **Multi-Light QTSM**. The demo menu also validates pipeline setup, opens the Light & Probe Auto-Extractor for the backdrop, and captures both poses as a 2×3 comparison with a contact sheet and manifest. [Sample setup and controls](./package/Samples~/HybridReferenceDemo/README.md)
+
+New rigs keep the supporting foot in place while the other leg swings or turns. Align **Collision Floor** with the scan. Existing rigs without foot and floor references keep their previous animation. [Café experiment and limitations (Korean)](./docs/cafe-grounding.md)
 
 ### Multi-light setup
 
@@ -105,6 +109,8 @@ With the default QTSM backend, one renderer supports up to **2 Point Lights** (6
 Choose `ShadowLightRole.DynamicLit` to light the splats or `ShadowCatcher` to darken their captured appearance where shadows fall. New manual entries use `DynamicLit`, strength 1. Auto-discovered lights default to `ShadowCatcher`, strength 0.85.
 
 Both use `ShadowLightBakeMode.FullBidirectionalQtsm` by default. The renderer caches splat transmittance and updates mesh depth independently when casters move. `maxDirtySlicesPerFrame` defaults to 6 for splat rebakes. For a light that only casts mesh shadows onto splats, choose `MeshToSplatOnly` and enable `enableMeshShadowCasting`. This skips that light’s splat bake and splat-cast shadows.
+
+**Optional contact shadows.** With a QTSM `ShadowCatcher` and mesh casting enabled, assign up to four sole or prop `MeshRenderer` components to `contactShadowCasters`. Use `contactShadowLayers` to select a non-trigger floor collider and exclude the character and props. The local shadow fades as the mesh lifts. It uses the existing shadow mask once across all lights. Leave the list empty or set `contactShadowStrength` to zero to disable it. This approximation needs Unity 3D physics and works best with upright, rigid objects.
 
 <details>
 <summary><strong>Inspector Defaults (<code>GaussianSplatShadowRenderer</code>)</strong></summary>
@@ -124,6 +130,7 @@ Defaults for a new [GaussianSplatShadowRenderer](./package/Runtime/GaussianSplat
 | `halfResShadow` | `false` |
 | `enableMeshShadowCasting` / `enableMeshShadowReceiving` | `true` / `false` |
 | `meshShadowStrength` | `0.75` |
+| `contactShadowCasters` / `contactShadowLayers` / `contactShadowStrength` | Empty (off) / Everything / `0.95` |
 | `debugViewMode` | `None` |
 
 </details>

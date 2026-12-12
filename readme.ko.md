@@ -94,9 +94,13 @@ https://github.com/paiams/UnityGaussianSplatting-Shadow.git?path=/package#v2.0.0
 
 플레이 영역을 지정한 뒤 **Analyze Scene**을 클릭해 추출된 광원을 검토합니다. **Apply to Scene**을 누르면 Unity 실시간 광원을 만들고 기본 역할인 `ShadowCatcher`로 `GaussianSplatShadowRenderer`에 추가합니다. Custom `ReflectionProbe`용 큐브맵은 에셋으로 저장됩니다. 다시 적용하면 생성된 리그가 갱신되고 직접 추가한 그림자 광원 항목은 유지됩니다. 환경광(HDRP에서는 HDRI Sky)과 Unity의 `LightProbeGroup` 베이크는 선택 사항입니다. 적용할 때마다 씬 변경 사항을 한 번에 실행 취소하거나 다시 실행할 수 있습니다. 가져온 큐브맵은 다시 실행할 때 참조를 복원할 수 있도록 출력 폴더에 남습니다.
 
+**Apply to Scene**으로 새로 만든 `ShadowCatcher`는 스캔에서 측정한 환경광과 그림자가 맺히는 지점에 도달한 각 광원의 밝기에 따라 그림자 강도를 나눕니다. 광량을 낮추면 그림자도 옅어지고, **Shadow Strength**는 강도의 상한이 됩니다. 환경광 적용 옵션을 꺼도 그림자 강도는 이렇게 계산합니다. 기존 항목, 수동으로 추가한 광원과 `AutoSceneLights`는 이전처럼 그림자를 개별 적용합니다. 새 항목도 **Catcher Ambient Luminance**를 0으로 설정하면 이전 방식으로 돌아갑니다.
+
 ### Hybrid Reference Demo
 
 Package Manager에서 **Samples → Hybrid Reference Demo**를 가져온 뒤 **Tools → Gaussian Splats → Hybrid Demo → Build Rig**를 선택합니다. 3DGS 배경에서 메시 캐릭터를 움직이며 **Unshadowed**, **Proxy-Only**, **Multi-Light QTSM**을 비교할 수 있습니다. 같은 메뉴에서 렌더 파이프라인 설정을 검사하고, 배경용 Light & Probe Auto-Extractor를 열고, 두 포즈를 2×3 비교 이미지와 매니페스트로 저장할 수 있습니다. [샘플 설정 및 조작법](./package/Samples~/HybridReferenceDemo/README.md)
+
+새로 만든 리그는 걷거나 방향을 바꿀 때 디딘 발을 바닥에 고정합니다. **Collision Floor**를 스캔의 바닥에 맞추세요. 발과 바닥 참조가 없는 기존 리그는 이전 보행을 유지합니다. [카페 실험과 한계](./docs/cafe-grounding.md)
 
 ### 다중 광원 설정
 
@@ -105,6 +109,8 @@ Package Manager에서 **Samples → Hybrid Reference Demo**를 가져온 뒤 **T
 스플랫에 조명을 적용하려면 `ShadowLightRole.DynamicLit`을, 촬영 당시의 색을 유지하면서 그림자가 지는 부분만 어둡게 하려면 `ShadowCatcher`를 선택합니다. 수동으로 추가한 광원의 기본값은 `DynamicLit`과 그림자 강도 1이며, 자동으로 찾은 광원의 기본값은 `ShadowCatcher`와 강도 0.85입니다.
 
 두 경우 모두 기본 베이크 모드는 `ShadowLightBakeMode.FullBidirectionalQtsm`입니다. 렌더러는 스플랫 투과율을 캐시하고 메시가 움직이면 메시 깊이를 별도로 갱신합니다. 스플랫을 다시 구울 때 프레임당 처리하는 슬라이스 수(`maxDirtySlicesPerFrame`)의 기본값은 6입니다. 메시가 스플랫에 드리우는 그림자만 필요하면 해당 광원에서 `MeshToSplatOnly`를 선택하고 `enableMeshShadowCasting`을 켭니다. 이 광원에서는 스플랫 베이크를 건너뛰므로 스플랫이 그림자를 드리우지 않습니다.
+
+**접촉 그림자 옵션.** QTSM에서 `ShadowCatcher`와 메시 그림자 투사를 켠 뒤 `contactShadowCasters`에 신발 밑창이나 소품의 `MeshRenderer`를 최대 4개 지정합니다. `contactShadowLayers`에는 트리거가 아닌 바닥 충돌체를 포함하고 캐릭터와 소품은 제외하세요. 메시가 들리면 그림자가 옅어집니다. 광원이 여러 개여도 기존 그림자 마스크에 한 번만 적용합니다. 목록을 비우거나 `contactShadowStrength`를 0으로 설정하면 꺼집니다. Unity 3D 물리를 사용하며 똑바로 선 단단한 물체에서 가장 잘 맞습니다.
 
 <details>
 <summary><strong>주요 인스펙터 기본값 (<code>GaussianSplatShadowRenderer</code>)</strong></summary>
@@ -124,6 +130,7 @@ Package Manager에서 **Samples → Hybrid Reference Demo**를 가져온 뒤 **T
 | `halfResShadow` | `false` |
 | `enableMeshShadowCasting` / `enableMeshShadowReceiving` | `true` / `false` |
 | `meshShadowStrength` | `0.75` |
+| `contactShadowCasters` / `contactShadowLayers` / `contactShadowStrength` | 빈 목록(꺼짐) / 모든 레이어 / `0.95` |
 | `debugViewMode` | `None` |
 
 </details>
