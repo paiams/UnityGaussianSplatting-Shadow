@@ -95,7 +95,8 @@ namespace GaussianSplatting.HybridDemo.Editor
                 }
 
                 rig.collisionFloor = CreateChild(parent, "Collision Floor", Vector3.down * 0.1f).gameObject;
-                rig.collisionFloor.AddComponent<BoxCollider>().size = new Vector3(8f, 0.2f, 6f);
+                var surface = rig.collisionFloor.AddComponent<BoxCollider>();
+                surface.size = new Vector3(8f, 0.2f, 6f);
                 rig.canopyAnchor = CreateChild(parent, "Under Canopy", new Vector3(-1.15f, 0f, 1.15f));
                 rig.clearingAnchor = CreateChild(parent, "Sunlit Clearing", new Vector3(1.05f, 0f, -0.55f));
                 rig.canopyAnchor.localRotation = Quaternion.Euler(0f, 35f, 0f);
@@ -104,6 +105,8 @@ namespace GaussianSplatting.HybridDemo.Editor
                 var characterMaterial = rig.CreateCharacterMaterial();
                 Undo.RegisterCreatedObjectUndo(characterMaterial, UndoName);
                 rig.walker = HybridDemoWalker.BuildArticulatedCharacter(parent, characterMaterial, out var flashlightMount);
+
+                rig.walker.walkSurface = surface;
 
                 rig.proxyCanopyBlocker = CreateProxy(parent, "Proxy Canopy Blocker", PrimitiveType.Cube,
                     new Vector3(-0.15f, 2.1f, 0.90f), new Vector3(1.4f, 1.6f, 1.2f));
@@ -156,6 +159,7 @@ namespace GaussianSplatting.HybridDemo.Editor
 
                 if (shadow)
                     Undo.RegisterCompleteObjectUndo(shadow, UndoName);
+                BindFeet(rig.shadowRenderer, rig.walker, previousRoot ? previousRig.walker : null);
                 rig.ApplyComparisonMode(DemoComparisonMode.MultiLightQtsm);
                 rig.ApplyPosePreset(DemoPosePreset.UnderCanopy);
                 root.SetActive(true);
@@ -185,6 +189,59 @@ namespace GaussianSplatting.HybridDemo.Editor
                     Object.DestroyImmediate(root);
                 Undo.RevertAllDownToGroup(group);
                 throw;
+            }
+        }
+
+        static void BindFeet(GaussianSplatShadowRenderer shadow, HybridDemoWalker walker, HybridDemoWalker previous)
+        {
+            var contacts = shadow.contactShadowCasters;
+            var left = walker.leftFoot.GetComponent<MeshRenderer>();
+            var right = walker.rightFoot.GetComponent<MeshRenderer>();
+            if (contacts == null || contacts.Length == 0)
+            {
+                shadow.contactShadowCasters = new[] { left, right };
+                return;
+            }
+            if (!previous) return;
+            // On rebuild, replace only references into the outgoing rig. Keep hand-authored props.
+            for (int i = 0; i < contacts.Length; i++)
+            {
+                if (!contacts[i]) continue;
+                if (contacts[i].transform == previous.leftFoot) contacts[i] = left;
+                else if (contacts[i].transform == previous.rightFoot) contacts[i] = right;
+            }
+        }
+
+        // Also runnable with -executeMethod, without loading a scan or changing the open demo.
+        public static void CheckFootPlacement()
+        {
+            var scene = EditorSceneManager.NewPreviewScene();
+            try
+            {
+                var root = new GameObject("Footing check");
+                SceneManager.MoveGameObjectToScene(root, scene);
+                var floor = root.AddComponent<BoxCollider>();
+                floor.size = new Vector3(4f, 0.2f, 4f);
+                floor.center = Vector3.down * 0.1f;
+                var walker = HybridDemoWalker.BuildArticulatedCharacter(root.transform, null, out _);
+                walker.walkSurface = floor;
+                Physics.SyncTransforms();
+                var anchor = Vector3.zero;
+                for (int i = 0; i <= 32; i++)
+                {
+                    float t = i / 32f;
+                    walker.SetDeterministicPose(Vector3.forward * (t * 0.46f), Quaternion.identity, t * Mathf.PI);
+                    var sole = walker.leftFoot.TransformPoint(Vector3.down * 0.5f);
+                    if (i == 0) anchor = sole;
+                    if (Mathf.Abs(sole.y) > 0.001f || Vector3.Distance(sole, anchor) > 0.001f)
+                        throw new InvalidOperationException($"Support foot lost its contact at phase {t}.");
+                    if (i == 16 && walker.rightFoot.TransformPoint(Vector3.down * 0.5f).y < 0.07f)
+                        throw new InvalidOperationException("The swinging foot did not clear the floor.");
+                }
+            }
+            finally
+            {
+                EditorSceneManager.ClosePreviewScene(scene);
             }
         }
 

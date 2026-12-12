@@ -20,6 +20,14 @@ For another backdrop, use Niantic's `hornedlizard.spz` or a custom binary Gaussi
 
 Use **Extract Lights & Probes for Demo** to open the Auto-Extractor with the backdrop selected. Use the playable area as the analysis bounds and assign the resulting cubemap to **Demo Reflection Probe** if you want to use it for reflections.
 
+## Foot placement
+
+Align **Collision Floor** with the scanned ground. A new walker uses this collider to place each foot and holds the supporting foot in world space during steps and turns. The builder binds both soles to an empty **Contact Shadow Casters** list. If you already have props in that list, add the soles yourself. Keep the floor in **Contact Shadow Layers** and exclude other colliders that could sit between a sole and the floor.
+
+In **Multi-Light QTSM**, set **Contact Shadow Strength** to 0 to isolate the lighting and cast shadows, then restore 0.95 to compare the contact patch. Unassigned feet or a missing walk surface retain the previous animation. To update a previously imported sample, back up your own edits and reimport the sample before building a new rig.
+
+For a quick check, run Unity in batch mode with `-executeMethod GaussianSplatting.HybridDemo.Editor.HybridDemoBuilder.CheckFootPlacement` after importing the sample. This checks support and clearance across a step in a preview scene. The package check `-executeMethod GaussianSplatting.Editor.GSIndoorLightSelfCheck.Run` also checks contact defaults, duplicate entries, layer filtering and clearance when 3D physics is enabled.
+
 ## Controls and comparison
 
 | Key | Action |
