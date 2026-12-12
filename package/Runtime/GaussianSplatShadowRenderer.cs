@@ -6,6 +6,7 @@ using Unity.Profiling.LowLevel;
 using UnityEngine;
 using UnityEngine.Experimental.Rendering; // Required for TextureHandle in some Unity versions
 using UnityEngine.Rendering;
+using UnityEngine.SceneManagement;
 using UnityEngine.Serialization;
 
 namespace GaussianSplatting.Runtime
@@ -178,6 +179,13 @@ namespace GaussianSplatting.Runtime
         public bool enableMeshShadowReceiving = false;
         [Range(0.0f, 1.0f), Tooltip("메시가 받는 그림자의 강도입니다.")]
         public float meshShadowStrength = 0.75f;
+
+        [Header("접촉 그림자 (QTSM ShadowCatcher)")]
+        [Tooltip("발이나 소품처럼 바닥 가까이 있는 메시를 최대 4개 지정합니다. 비어 있으면 추가 계산을 하지 않습니다.")]
+        public MeshRenderer[] contactShadowCasters = System.Array.Empty<MeshRenderer>();
+        [Tooltip("접지를 판정할 충돌체 레이어입니다. 캐릭터와 소품 자체는 제외하세요.")]
+        public LayerMask contactShadowLayers = ~0;
+        [Range(0f, 1f)] public float contactShadowStrength = 0.95f;
 
         [Header("셰이더 참조 (Shader Reference)")]
         public Shader shadowCasterShader;
@@ -360,6 +368,8 @@ namespace GaussianSplatting.Runtime
             ("_BaseMap", "_BaseMap_ST"), ("_BaseColorMap", "_BaseColorMap_ST"), ("_MainTex", "_MainTex_ST")
         };
         private static readonly int s_GSCameraPosID = Shader.PropertyToID("_GSCameraPos");
+        static readonly int s_GSContactsID = Shader.PropertyToID("_GSContacts");
+        static readonly int s_GSContactParamsID = Shader.PropertyToID("_GSContactParams");
         private static readonly int s_GSShadowDenoiseParamsID = Shader.PropertyToID("_GSShadowDenoiseParams");
         private static readonly int s_GSDebugViewModeID = Shader.PropertyToID("_GSDebugViewMode");
         private static readonly int s_GSShadowSourceRTID = Shader.PropertyToID("_GSShadowSourceRT");
@@ -1964,7 +1974,69 @@ namespace GaussianSplatting.Runtime
             cmd.SetGlobalVector(s_GSDirRefCamPosID, cameraPosition);
             cmd.SetGlobalVector(s_GSDirRefCamForwardID, cameraForward);
             cmd.SetGlobalInteger(GaussianSplatRenderer.Props.QtsmHasMeshDepth, m_MultiMeshSlices > 0 ? 1 : 0);
+            SetContacts(cmd, hasShadowCatcher);
             SetCommonShadowParameters(cmd, ShadowBackendMode.QuantileTransmittance, Mathf.Max(1, m_MultiResolution), hasDynamicLit, hasShadowCatcher);
+        }
+
+        const int kMaxContacts = 4;
+        readonly Vector4[] m_Contacts = new Vector4[3 * kMaxContacts];
+        int m_ContactCount;
+
+        void SetContacts(CommandBuffer cmd, bool hasCatcher)
+        {
+            m_ContactCount = hasCatcher ? CollectContacts() : 0;
+            cmd.SetGlobalVector(s_GSContactParamsID, new Vector4(m_ContactCount, Mathf.Clamp01(contactShadowStrength), 0f, 0f));
+            if (m_ContactCount > 0) cmd.SetGlobalVectorArray(s_GSContactsID, m_Contacts);
+        }
+
+        internal int CollectContacts()
+        {
+            int count = 0;
+#if ENABLE_PHYSICS
+            if (!enableMeshShadowCasting || !(contactShadowStrength > 0f) || contactShadowCasters == null)
+                return 0;
+            for (int i = 0; i < contactShadowCasters.Length; i++)
+            {
+                var caster = contactShadowCasters[i];
+                if (!caster || !caster.enabled || !caster.gameObject.activeInHierarchy ||
+                    caster.shadowCastingMode == ShadowCastingMode.Off ||
+                    (meshShadowCasterLayers.value & (1 << caster.gameObject.layer)) == 0 ||
+                    System.Array.IndexOf(contactShadowCasters, caster, 0, i) >= 0)
+                    continue;
+
+                var tr = caster.transform;
+                var ext = caster.localBounds.extents;
+                var right = tr.TransformVector(ext.x, 0f, 0f);
+                var forward = tr.TransformVector(0f, 0f, ext.z);
+                if (right.sqrMagnitude > forward.sqrMagnitude) (right, forward) = (forward, right);
+                float width = right.magnitude;
+                var bounds = caster.bounds;
+                if (width < 1e-4f || !caster.gameObject.scene.GetPhysicsScene().Raycast(bounds.center, Vector3.down,
+                    out var hit, bounds.extents.y + 3f * width, contactShadowLayers, QueryTriggerInteraction.Ignore))
+                    continue;
+
+                // Use the support plane rather than mean splat depth, which can fall behind a dark floor.
+                var normal = hit.normal;
+                var axis = Vector3.ProjectOnPlane(forward, normal);
+                float height = Mathf.Abs(Vector3.Dot(tr.TransformVector(0f, ext.y, 0f), normal)) +
+                    Mathf.Abs(Vector3.Dot(right, normal)) + Mathf.Abs(Vector3.Dot(forward, normal));
+                // A rolling sphere's support does not change when its local bounding box rotates.
+                if (caster.TryGetComponent<SphereCollider>(out var sphere) && sphere.enabled && !sphere.isTrigger)
+                {
+                    height = width;
+                    axis = Vector3.zero;
+                }
+                float distance = Vector3.Dot(bounds.center - hit.point, normal);
+                var center = bounds.center - distance * normal;
+                int k = count * 3;
+                m_Contacts[k] = new Vector4(center.x, center.y, center.z, width);
+                m_Contacts[k + 1] = axis.normalized * Mathf.Max(0f, axis.magnitude - width);
+                m_Contacts[k + 1].w = Mathf.Clamp01(1f - height / width);
+                m_Contacts[k + 2] = new Vector4(normal.x, normal.y, normal.z, Mathf.Max(0f, distance - height) / width);
+                if (++count == kMaxContacts) break;
+            }
+#endif
+            return count;
         }
 
         void SetCommonShadowParameters(CommandBuffer cmd, ShadowBackendMode backend, int res, bool hasDynamicLit, bool hasShadowCatcher)
@@ -2152,6 +2224,11 @@ namespace GaussianSplatting.Runtime
             hash.Add(multiLight);
             if (multiLight)
             {
+                if (m_ContactCount > 0)
+                {
+                    hash.Add(contactShadowStrength);
+                    for (int k = 0; k < m_ContactCount * 3; k++) hash.Add(m_Contacts[k]);
+                }
                 hash.Add(m_MultiLightCount);
                 for (int i = 0; i < m_MultiLightCount; i++)
                 {
