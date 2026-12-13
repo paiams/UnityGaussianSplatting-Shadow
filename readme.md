@@ -75,10 +75,16 @@ Same scene (`1920×1080`, RTX 3080, D3D12, 447,294 splats, bidirectional mesh sh
 
 ### Installation (UPM)
 
-Install via Unity Package Manager (**Window → Package Manager → + → Install package from git URL...**):
+In Unity Package Manager, choose **+ → Install package from git URL...**. For the stable release, use
 
 ```text
 https://github.com/paiams/UnityGaussianSplatting-Shadow.git?path=/package#v2.0.0-shadow.1
+```
+
+For **Indoor Walk Tools**, contact shadows and the latest light extractor, install the development branch instead. Its contents can change between updates.
+
+```text
+https://github.com/paiams/UnityGaussianSplatting-Shadow.git?path=/package#develop
 ```
 
 ### Scene Setup
