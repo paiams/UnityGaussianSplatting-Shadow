@@ -186,16 +186,18 @@ float2 GS_SampleQtsmDistribution(int4 texel, float evalDepth, float nearPlane, f
 float2 GS_SampleQtsmTexelSlice(int2 coord, int qtsmSlice, int meshSlice, float linearDepth,
     float nearPlane, float farPlane, float effectiveBias, bool includeMeshDepth, bool includeSplatQtsm, bool linearDepthEncoding)
 {
+    // A single initialized return avoids FXC X4000 when mesh and splat taps share a loop.
+    float2 result = float2(1.0f, 0.0f);
     if (includeMeshDepth && _QtsmHasMeshDepth != 0u && meshSlice >= 0)
     {
         float meshDepth = _QtsmMeshDepthArray.Load(int4(coord, meshSlice, 0));
         if (meshDepth > 0.0f && meshDepth < farPlane && linearDepth > meshDepth + effectiveBias)
-            return float2(0.0f, meshDepth);
+            result = float2(0.0f, meshDepth);
     }
-    if (!includeSplatQtsm || qtsmSlice < 0)
-        return float2(1.0f, 0.0f);
-    return GS_SampleQtsmDistribution(int4(coord, qtsmSlice, 0), linearDepth - effectiveBias,
-        nearPlane, farPlane, linearDepthEncoding);
+    if (result.x > 0.0f && includeSplatQtsm && qtsmSlice >= 0)
+        result = GS_SampleQtsmDistribution(int4(coord, qtsmSlice, 0), linearDepth - effectiveBias,
+            nearPlane, farPlane, linearDepthEncoding);
+    return result;
 }
 
 float2 GS_SampleQtsmTexel(int4 texel, float faceDepth, float effectiveBias, bool includeMeshDepth)

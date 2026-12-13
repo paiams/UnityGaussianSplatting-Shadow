@@ -522,8 +522,9 @@ namespace GaussianSplatting.Runtime
             var mpb = m_DrawProperties;
             mpb.Clear();
             mpb.SetVector(GaussianSplatRenderer.Props.SplatScreenSize, new Vector4(width, height, 0, 0));
-            mpb.SetBuffer(GaussianSplatRenderer.Props.SplatViewData, m_GpuView);
-            mpb.SetBuffer(GaussianSplatRenderer.Props.OrderBuffer, m_GpuSortKeys);
+            // Vulkan can skip the first draw if these buffers are only on the property block.
+            m_MatSplats.SetBuffer(GaussianSplatRenderer.Props.SplatViewData, m_GpuView);
+            m_MatSplats.SetBuffer(GaussianSplatRenderer.Props.OrderBuffer, m_GpuSortKeys);
             mpb.SetConstantBuffer(GaussianSplatRenderer.Props.SplatGlobalUniforms, m_GlobalUniforms, 0, m_GlobalUniforms.stride);
             cmb.BeginSample(s_ProfDraw);
             cmb.DrawProcedural(m_QuadIndexBuffer, Matrix4x4.identity, m_MatSplats, 0, MeshTopology.Triangles, 6, m_SplatCount, mpb);
@@ -599,8 +600,8 @@ namespace GaussianSplatting.Runtime
                     Uniforms = new GraphicsBuffer(GraphicsBuffer.Target.Constant, 1, UnsafeUtility.SizeOf<SplatGlobalUniforms>());
                     Uniforms.SetData(new[] { new SplatGlobalUniforms { transparencyMode = (uint)TransparencyMode.SortedBlended } });
 
-                    DrawProperties.SetBuffer(SplatProps.SplatViewData, View);
-                    DrawProperties.SetBuffer(SplatProps.OrderBuffer, Keys);
+                    Material.SetBuffer(SplatProps.SplatViewData, View);
+                    Material.SetBuffer(SplatProps.OrderBuffer, Keys);
                     DrawProperties.SetConstantBuffer(SplatProps.SplatGlobalUniforms, Uniforms, 0, Uniforms.stride);
                 }
                 catch
