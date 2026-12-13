@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
 using System;
 using System.Collections.Generic;
-using System.IO;
 using GaussianSplatting.Runtime;
 using UnityEditor;
 using UnityEngine;
@@ -12,8 +11,6 @@ namespace GaussianSplatting.Editor
 {
     public sealed class GSLightExtractorWindow : EditorWindow
     {
-        const string SettingsKey = "GaussianSplatting.LightExtractionSettings";
-        const string DebugMenu = "Tools/Gaussian Splats/Light Extraction Debug/";
         static readonly string[] LightTypeNames = { "Directional", "Point", "Spot" };
         static readonly int[] LightTypes = { (int)LightType.Directional, (int)LightType.Point, (int)LightType.Spot };
         static readonly string[] ReflectionSizeNames = { "64", "128", "256", "512" };
@@ -30,67 +27,6 @@ namespace GaussianSplatting.Editor
 
         [MenuItem("Tools/Gaussian Splats/Light & Probe Auto-Extractor")]
         static void OpenFromMenu() => Open();
-
-        [MenuItem(DebugMenu + "Analyze Active Scene")]
-        static void AnalyzeActiveScene() => RunActiveSceneAnalysis(false);
-
-        [MenuItem(DebugMenu + "Analyze And Apply Active Scene")]
-        static void AnalyzeAndApplyActiveScene() => RunActiveSceneAnalysis(true);
-
-        [MenuItem(DebugMenu + "Analyze Active Scene", true)]
-        [MenuItem(DebugMenu + "Analyze And Apply Active Scene", true)]
-        static bool ValidateActiveSceneAnalysis() => !EditorApplication.isPlayingOrWillChangePlaymode;
-
-        static GSExtractionSettings LoadSettings()
-        {
-            var settings = new GSExtractionSettings();
-            string json = EditorPrefs.GetString(SettingsKey, "");
-            if (!string.IsNullOrEmpty(json))
-                JsonUtility.FromJsonOverwrite(json, settings);
-            return settings;
-        }
-
-        static void RunActiveSceneAnalysis(bool apply)
-        {
-            var report = new GSIndoorLightInference.Diagnostics { status = "captureFailed" };
-            try
-            {
-                var sources = FindActiveSceneSources();
-                var settings = LoadSettings();
-                var capture = GSCubemapCapture.Capture(sources, settings, out string error);
-                if (capture == null)
-                {
-                    Debug.LogWarning(error);
-                    return;
-                }
-
-                var inference = GSLightInference.Infer(capture, settings);
-                if (inference.IndoorDiagnostics != null)
-                    report = inference.IndoorDiagnostics;
-                else
-                {
-                    var grid = capture.RadianceGrid;
-                    report.status = inference.IsOutdoor ? "outdoor" : "radianceGridUnavailable";
-                    report.domain = grid?.Domain ?? capture.SceneBounds;
-                    report.h = grid?.VoxelSize ?? 0f;
-                    report.luminanceThreshold = grid?.BrightnessThreshold() ?? 0f;
-                    report.gridCapped = grid?.RadianceCapped ?? false;
-                }
-
-                if (apply)
-                {
-                    var applied = GSLightRig.Apply(sources, capture, inference, settings);
-                    foreach (string warning in applied.Warnings)
-                        Debug.LogWarning(warning);
-                }
-            }
-            finally
-            {
-                string folder = Path.Combine(Application.dataPath, "..", "Library", "GaussianSplatting");
-                Directory.CreateDirectory(folder);
-                File.WriteAllText(Path.Combine(folder, "LightExtractionDiagnostics.json"), JsonUtility.ToJson(report));
-            }
-        }
 
         public static void Open(GaussianSplatRenderer initialRenderer = null)
         {
@@ -111,7 +47,6 @@ namespace GaussianSplatting.Editor
 
         void OnEnable()
         {
-            m_Settings = LoadSettings();
             SceneView.duringSceneGui += DrawPlayableBounds;
             SceneView.RepaintAll();
         }
@@ -125,20 +60,14 @@ namespace GaussianSplatting.Editor
         static bool IsReady(GaussianSplatRenderer source) =>
             source && source.isActiveAndEnabled && !source.isLoading && source.HasValidRenderSetup && source.gameObject.scene.isLoaded;
 
-        static List<GaussianSplatRenderer> FindActiveSceneSources()
-        {
-            var scene = SceneManager.GetActiveScene();
-            var sources = new List<GaussianSplatRenderer>();
-            foreach (var source in FindObjectsByType<GaussianSplatRenderer>(FindObjectsSortMode.InstanceID))
-                if (IsReady(source) && source.gameObject.scene == scene)
-                    sources.Add(source);
-            return sources;
-        }
-
         void SelectActiveSceneSources()
         {
-            m_Sources = FindActiveSceneSources();
-            if (m_Target && m_Target.gameObject.scene != SceneManager.GetActiveScene())
+            var scene = SceneManager.GetActiveScene();
+            m_Sources.Clear();
+            foreach (var source in FindObjectsByType<GaussianSplatRenderer>(FindObjectsSortMode.InstanceID))
+                if (IsReady(source) && source.gameObject.scene == scene)
+                    m_Sources.Add(source);
+            if (m_Target && m_Target.gameObject.scene != scene)
                 m_Target = null;
             InvalidateAnalysis();
         }
@@ -158,13 +87,8 @@ namespace GaussianSplatting.Editor
             using (new EditorGUI.DisabledScope(EditorApplication.isPlayingOrWillChangePlaymode))
             {
                 DrawSources();
-                using (var changes = new EditorGUI.ChangeCheckScope())
-                {
-                    DrawCaptureSettings();
-                    DrawOutputSettings();
-                    if (changes.changed)
-                        EditorPrefs.SetString(SettingsKey, JsonUtility.ToJson(m_Settings));
-                }
+                DrawCaptureSettings();
+                DrawOutputSettings();
 
                 var first = m_Sources.Find(source => source);
                 bool ready = first && m_Sources.TrueForAll(source =>
@@ -252,7 +176,7 @@ namespace GaussianSplatting.Editor
             {
                 s.playableBounds = GSCubemapCapture.ComputeDefaultPlayableBounds(m_Sources);
                 s.useCustomBounds = true;
-                GUI.changed = true;
+                InvalidateAnalysis();
             }
             s.samplePointCount = EditorGUILayout.IntSlider("Sample Points", s.samplePointCount, 2, 4);
             s.useCustomSamplePoints = EditorGUILayout.Toggle("Custom Sample Positions", s.useCustomSamplePoints);

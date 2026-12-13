@@ -27,6 +27,14 @@ namespace GaussianSplatting.Editor
             var ambient = new SphericalHarmonicsL2();
             ambient[0, 0] = ambient[1, 0] = ambient[2, 0] = 0.25f;
             var entry = GSLightRig.CreateShadowEntry(null, light, ambient);
+            foreach (float threshold in new[] { 20f, 100f })
+            {
+                float units = threshold == 20f ? 100000f : 156.25f;
+                var physical = GSLightRig.CreateShadowEntry(null, light, ambient, units);
+                if (!Mathf.Approximately(physical.CatcherWeight(Color.white, units), entry.CatcherWeight(Color.white)) ||
+                    physical.CatcherWeight(Color.white, threshold) >= physical.CatcherWeight(Color.white, threshold + 1f))
+                    throw new InvalidOperationException("Dimming an HDRP catcher must reduce its shadow weight.");
+            }
             light.Role = Shadow.ShadowLightRole.DynamicLit;
             var dynamicLit = GSLightRig.CreateShadowEntry(null, light, ambient);
             if (manual.CatcherWeight(Color.white) >= 0f || dynamicLit.catcherAmbientLuminance != 0f ||

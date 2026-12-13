@@ -93,7 +93,7 @@ namespace GaussianSplatting.Editor
                 inference.AmbientSH = GSLightInference.ProjectAmbientSH(capture.Probes, acceptedLights);
                 foreach (var extracted in acceptedLights)
                 {
-                    var light = CreateLight(lights, extracted, settings.intensityMultiplier, capture.PlayableBounds);
+                    var light = CreateLight(lights, extracted, settings.intensityMultiplier, capture.PlayableBounds, out float relativeIntensity);
                     result.CreatedLights.Add(light);
                     int slots = usedSlots.GetValueOrDefault(light.type);
                     if (slots >= LightCap(light.type))
@@ -104,7 +104,7 @@ namespace GaussianSplatting.Editor
                         continue;
                     }
                     usedSlots[light.type] = slots + 1;
-                    entries.Add(CreateShadowEntry(light, extracted, inference.AmbientSH));
+                    entries.Add(CreateShadowEntry(light, extracted, inference.AmbientSH, light.intensity / relativeIntensity));
                 }
 
                 Undo.RegisterCompleteObjectUndo(shadow, UndoName);
@@ -204,7 +204,8 @@ namespace GaussianSplatting.Editor
             return lights;
         }
 
-        internal static Shadow.ShadowLightEntry CreateShadowEntry(Light light, GSExtractedLight extracted, SphericalHarmonicsL2 ambient)
+        internal static Shadow.ShadowLightEntry CreateShadowEntry(Light light, GSExtractedLight extracted, SphericalHarmonicsL2 ambient,
+            float unitsPerRelativeIntensity = 1f)
         {
             float luma = Shadow.ShadowLightEntry.Luminance(ambient[0, 0], ambient[1, 0], ambient[2, 0]);
             // Use a unit reference for an empty capture; zero opts into independent shadows.
@@ -214,11 +215,12 @@ namespace GaussianSplatting.Editor
                 role = extracted.Role,
                 bakeMode = extracted.BakeMode,
                 shadowStrength = Mathf.Clamp01(extracted.ShadowStrength),
-                catcherAmbientLuminance = extracted.Role == Shadow.ShadowLightRole.ShadowCatcher ? luma : 0f
+                // Calibrate once so dimming an HDRP light stays linear even across the physical unit thresholds.
+                catcherAmbientLuminance = extracted.Role == Shadow.ShadowLightRole.ShadowCatcher ? luma * unitsPerRelativeIntensity : 0f
             };
         }
 
-        static Light CreateLight(Transform parent, GSExtractedLight extracted, float intensityMultiplier, Bounds bounds)
+        static Light CreateLight(Transform parent, GSExtractedLight extracted, float intensityMultiplier, Bounds bounds, out float relativeIntensity)
         {
             var obj = new GameObject(string.IsNullOrWhiteSpace(extracted.Label) ? extracted.Type.ToString() : extracted.Label);
             obj.transform.SetParent(parent, false);
@@ -242,7 +244,8 @@ namespace GaussianSplatting.Editor
             light.range = extracted.Range > 0f ? extracted.Range : Mathf.Max(0.01f, bounds.size.magnitude);
             light.spotAngle = extracted.SpotAngle > 0f ? Mathf.Clamp(extracted.SpotAngle, 1f, 179f) : 45f;
             float multiplier = float.IsFinite(intensityMultiplier) ? Mathf.Max(0f, intensityMultiplier) : 0f;
-            GSProbeHdrpAdapter.ApplyLightIntensity(light, extracted.Type, extracted.RelativeIntensity * multiplier, extracted.LinearColor);
+            relativeIntensity = Mathf.Max(0.01f, extracted.RelativeIntensity * multiplier);
+            GSProbeHdrpAdapter.ApplyLightIntensity(light, extracted.Type, relativeIntensity, extracted.LinearColor);
             return light;
         }
 
