@@ -5,6 +5,7 @@ using GaussianSplatting.Runtime;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
+using UnityEngine.Rendering;
 using UnityEngine.SceneManagement;
 using Object = UnityEngine.Object;
 using Shadow = GaussianSplatting.Runtime.GaussianSplatShadowRenderer;
@@ -89,25 +90,21 @@ namespace GaussianSplatting.Editor
                     if (entry.enabled && entry.light.isActiveAndEnabled && admitted.Add(entry.light))
                         usedSlots[entry.light.type] = usedSlots.GetValueOrDefault(entry.light.type) + 1;
 
+                inference.AmbientSH = GSLightInference.ProjectAmbientSH(capture.Probes, acceptedLights);
                 foreach (var extracted in acceptedLights)
                 {
-                    var light = CreateLight(lights, extracted, settings.intensityMultiplier, capture.PlayableBounds);
+                    var light = CreateLight(lights, extracted, settings.intensityMultiplier, capture.PlayableBounds, out float relativeIntensity);
                     result.CreatedLights.Add(light);
                     int slots = usedSlots.GetValueOrDefault(light.type);
                     if (slots >= LightCap(light.type))
                     {
-                        string warning = $"Existing authored lights take the available {light.type} shadow slots. '{light.name}' was created without a GS shadow entry.";
+                        light.shadows = LightShadows.None;
+                        string warning = $"'{light.name}' exceeds the QTSM {light.type} shadow limit ({LightCap(light.type)}) and was created as a non-shadow fill light.";
                         result.Warnings.Add(warning);
-                        Debug.LogWarning(warning, shadow);
                         continue;
                     }
                     usedSlots[light.type] = slots + 1;
-                    entries.Add(new Shadow.ShadowLightEntry(light)
-                    {
-                        role = extracted.Role,
-                        bakeMode = extracted.BakeMode,
-                        shadowStrength = Mathf.Clamp01(extracted.ShadowStrength)
-                    });
+                    entries.Add(CreateShadowEntry(light, extracted, inference.AmbientSH, light.intensity / relativeIntensity));
                 }
 
                 Undo.RegisterCompleteObjectUndo(shadow, UndoName);
@@ -119,7 +116,6 @@ namespace GaussianSplatting.Editor
                 shadow.shadowLights = entries;
                 PrefabUtility.RecordPrefabInstancePropertyModifications(shadow);
 
-                inference.AmbientSH = GSLightInference.ProjectAmbientSH(capture.Probes, acceptedLights);
                 var bakeInference = new GSInferenceResult { Lights = acceptedLights, AmbientSH = inference.AmbientSH };
                 result.ProbeResult = GSProbeBake.BakeAndApplyProbes(root.transform, probeCapture, bakeInference, settings, RigPrefix);
                 result.Warnings.AddRange(result.ProbeResult.Warnings);
@@ -185,23 +181,46 @@ namespace GaussianSplatting.Editor
         static List<GSExtractedLight> SelectLights(GSInferenceResult inference, List<string> warnings)
         {
             var lights = new List<GSExtractedLight>();
-            var counts = new Dictionary<LightType, int>();
+            int directionalCount = 0;
             foreach (var light in inference.Lights)
             {
                 if (light == null || !light.Accepted) continue;
-                int count = counts.GetValueOrDefault(light.Type);
-                if (count >= LightCap(light.Type))
+                if (light.Type == LightType.Directional)
                 {
-                    warnings.Add($"Skipped '{light.Label}'. The rig has reached its limit for {light.Type} lights or does not support that type.");
+                    if (directionalCount >= 1)
+                    {
+                        warnings.Add($"Skipped '{light.Label}'. Only one Directional light is supported.");
+                        continue;
+                    }
+                    directionalCount++;
+                }
+                else if (light.Type != LightType.Point && light.Type != LightType.Spot)
+                {
+                    warnings.Add($"Skipped '{light.Label}'. Unsupported light type {light.Type}.");
                     continue;
                 }
-                counts[light.Type] = count + 1;
                 lights.Add(light);
             }
             return lights;
         }
 
-        static Light CreateLight(Transform parent, GSExtractedLight extracted, float intensityMultiplier, Bounds bounds)
+        internal static Shadow.ShadowLightEntry CreateShadowEntry(Light light, GSExtractedLight extracted, SphericalHarmonicsL2 ambient,
+            float unitsPerRelativeIntensity = 1f)
+        {
+            float luma = Shadow.ShadowLightEntry.Luminance(ambient[0, 0], ambient[1, 0], ambient[2, 0]);
+            // Use a unit reference for an empty capture; zero opts into independent shadows.
+            if (!(luma > 0f) || !float.IsFinite(luma)) luma = 1f;
+            return new Shadow.ShadowLightEntry(light)
+            {
+                role = extracted.Role,
+                bakeMode = extracted.BakeMode,
+                shadowStrength = Mathf.Clamp01(extracted.ShadowStrength),
+                // Calibrate once so dimming an HDRP light stays linear even across the physical unit thresholds.
+                catcherAmbientLuminance = extracted.Role == Shadow.ShadowLightRole.ShadowCatcher ? luma * unitsPerRelativeIntensity : 0f
+            };
+        }
+
+        static Light CreateLight(Transform parent, GSExtractedLight extracted, float intensityMultiplier, Bounds bounds, out float relativeIntensity)
         {
             var obj = new GameObject(string.IsNullOrWhiteSpace(extracted.Label) ? extracted.Type.ToString() : extracted.Label);
             obj.transform.SetParent(parent, false);
@@ -225,7 +244,8 @@ namespace GaussianSplatting.Editor
             light.range = extracted.Range > 0f ? extracted.Range : Mathf.Max(0.01f, bounds.size.magnitude);
             light.spotAngle = extracted.SpotAngle > 0f ? Mathf.Clamp(extracted.SpotAngle, 1f, 179f) : 45f;
             float multiplier = float.IsFinite(intensityMultiplier) ? Mathf.Max(0f, intensityMultiplier) : 0f;
-            GSProbeHdrpAdapter.ApplyLightIntensity(light, extracted.Type, extracted.RelativeIntensity * multiplier, extracted.LinearColor);
+            relativeIntensity = Mathf.Max(0.01f, extracted.RelativeIntensity * multiplier);
+            GSProbeHdrpAdapter.ApplyLightIntensity(light, extracted.Type, relativeIntensity, extracted.LinearColor);
             return light;
         }
 

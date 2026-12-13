@@ -75,10 +75,16 @@
 
 ### 설치 (UPM)
 
-Unity Package Manager(**Window → Package Manager → + → Install package from git URL...**)에서 아래 URL로 설치합니다:
+Unity Package Manager에서 **+ → Install package from git URL...**을 선택합니다. 안정판을 설치하려면 아래 주소를 사용하세요.
 
 ```text
 https://github.com/paiams/UnityGaussianSplatting-Shadow.git?path=/package#v2.0.0-shadow.1
+```
+
+**Indoor Walk Tools**, 접촉 그림자와 최신 조명 추출기를 사용하려면 아래 개발 브랜치 주소로 설치하세요. 업데이트할 때마다 내용이 달라질 수 있습니다.
+
+```text
+https://github.com/paiams/UnityGaussianSplatting-Shadow.git?path=/package#develop
 ```
 
 ### 씬 설정
@@ -94,6 +100,16 @@ https://github.com/paiams/UnityGaussianSplatting-Shadow.git?path=/package#v2.0.0
 
 플레이 영역을 지정한 뒤 **Analyze Scene**을 클릭해 추출된 광원을 검토합니다. **Apply to Scene**을 누르면 Unity 실시간 광원을 만들고 기본 역할인 `ShadowCatcher`로 `GaussianSplatShadowRenderer`에 추가합니다. Custom `ReflectionProbe`용 큐브맵은 에셋으로 저장됩니다. 다시 적용하면 생성된 리그가 갱신되고 직접 추가한 그림자 광원 항목은 유지됩니다. 환경광(HDRP에서는 HDRI Sky)과 Unity의 `LightProbeGroup` 베이크는 선택 사항입니다. 적용할 때마다 씬 변경 사항을 한 번에 실행 취소하거나 다시 실행할 수 있습니다. 가져온 큐브맵은 다시 실행할 때 참조를 복원할 수 있도록 출력 폴더에 남습니다.
 
+**Apply to Scene**으로 새로 만든 `ShadowCatcher`는 스캔에서 측정한 환경광과 그림자가 맺히는 지점에 도달한 각 광원의 밝기에 따라 그림자 강도를 나눕니다. 광량을 낮추면 그림자도 옅어지고, **Shadow Strength**는 강도의 상한이 됩니다. 환경광 적용 옵션을 꺼도 그림자 강도는 이렇게 계산합니다. 기존 항목, 수동으로 추가한 광원과 `AutoSceneLights`는 이전처럼 그림자를 개별 적용합니다. 새 항목도 **Catcher Ambient Luminance**를 0으로 설정하면 이전 방식으로 돌아갑니다.
+
+균등하게 배치한 캡처 지점이 가구 안에 들어가거나 방 하나가 빠진다면 **Custom Sample Positions**를 켜고 월드 좌표 2~4개를 입력하세요. **Analyze Scene**을 누른 뒤 씬 뷰의 번호로 광원과 실제 등기구를 대조합니다. **World Position**과 **Range**를 조정하거나 후보의 선택을 해제할 수 있습니다. 범위 밖이라는 안내가 떠도 창밖의 빛이라면 그대로 둘 수 있습니다.
+
+### 실내 보행 도구
+
+정렬한 실내 스캔에서 직접 준비한 Humanoid를 사용하려면 Package Manager에서 **Samples → Indoor Walk Tools**를 가져오세요. 발 접촉점과 카메라 이동, 충돌 설정을 위한 선택형 스크립트가 추가됩니다. 스캔과 캐릭터, 애니메이션 클립은 직접 준비하세요.
+
+기존 바닥을 사용하거나 [완만한 바닥을 스캔에 맞춰 생성](./package/Samples~/IndoorWalk/README.md#fit-a-walkable-floor)할 수 있습니다. 로컬 Gaussian PLY에서는 PlayCanvas SplatTransform으로 [편집 가능한 장애물 상자](./package/Samples~/IndoorWalk/README.md#obstacle-boxes-from-a-ply)를 가져올 수 있습니다. 플레이 전에 문폭과 단차, 촬영되지 않은 출구를 확인하세요. [설정과 보정 방법](./package/Samples~/IndoorWalk/README.md)
+
 ### 다중 광원 설정
 
 기본 QTSM 백엔드에서는 렌더러 하나가 **점 광원 2개**(각 6면), **방향 광원 1개**(카메라에 맞춘 캐스케이드 2개), **스폿 광원 4개**(각 1슬라이스)까지 처리합니다. 기본값인 `LightDiscoveryMode.Manual`에서는 우선순위가 높은 광원부터 `shadowLights`에 추가합니다. 목록을 비우면 기존 단일 점 광원 설정을 사용합니다. `AutoSceneLights`를 선택하면 씬에서 그림자를 켰고 강도가 0보다 큰 활성 광원을 찾습니다. 방향 광원을 먼저 선택하고 나머지는 카메라와 가까운 순서로 선택합니다.
@@ -101,6 +117,8 @@ https://github.com/paiams/UnityGaussianSplatting-Shadow.git?path=/package#v2.0.0
 스플랫에 조명을 적용하려면 `ShadowLightRole.DynamicLit`을, 촬영 당시의 색을 유지하면서 그림자가 지는 부분만 어둡게 하려면 `ShadowCatcher`를 선택합니다. 수동으로 추가한 광원의 기본값은 `DynamicLit`과 그림자 강도 1이며, 자동으로 찾은 광원의 기본값은 `ShadowCatcher`와 강도 0.85입니다.
 
 두 경우 모두 기본 베이크 모드는 `ShadowLightBakeMode.FullBidirectionalQtsm`입니다. 렌더러는 스플랫 투과율을 캐시하고 메시가 움직이면 메시 깊이를 별도로 갱신합니다. 스플랫을 다시 구울 때 프레임당 처리하는 슬라이스 수(`maxDirtySlicesPerFrame`)의 기본값은 6입니다. 메시가 스플랫에 드리우는 그림자만 필요하면 해당 광원에서 `MeshToSplatOnly`를 선택하고 `enableMeshShadowCasting`을 켭니다. 이 광원에서는 스플랫 베이크를 건너뛰므로 스플랫이 그림자를 드리우지 않습니다.
+
+**접촉 그림자 옵션.** QTSM에서 `ShadowCatcher`와 메시 그림자 투사를 켠 뒤 `contactShadowCasters`에 고정된 형태의 `MeshRenderer`를, `contactShadowSoles`에 발 뼈를 따라 움직이는 접촉점을 지정합니다. 접촉점은 신발 바닥에 놓고 X와 Z 크기를 각각 접촉면의 폭과 길이에 맞추세요. 광원 수와 관계없이 한 마스크에서 기존 메시를 우선으로 총 4개까지 처리합니다. `contactShadowLayers`에는 트리거가 아닌 바닥 충돌체를 포함하고 캐릭터와 소품은 제외하세요. 물체가 들리면 그림자가 옅어집니다. 두 목록을 모두 비우거나 `contactShadowStrength`를 0으로 설정하면 꺼집니다. Unity 3D 물리가 필요합니다.
 
 <details>
 <summary><strong>주요 인스펙터 기본값 (<code>GaussianSplatShadowRenderer</code>)</strong></summary>
@@ -120,6 +138,8 @@ https://github.com/paiams/UnityGaussianSplatting-Shadow.git?path=/package#v2.0.0
 | `halfResShadow` | `false` |
 | `enableMeshShadowCasting` / `enableMeshShadowReceiving` | `true` / `false` |
 | `meshShadowStrength` | `0.75` |
+| `contactShadowCasters` / `contactShadowSoles` | 두 목록 모두 비어 있음(꺼짐) |
+| `contactShadowLayers` / `contactShadowStrength` | 모든 레이어 / `0.95` |
 | `debugViewMode` | `None` |
 
 </details>

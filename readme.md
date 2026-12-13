@@ -75,10 +75,16 @@ Same scene (`1920×1080`, RTX 3080, D3D12, 447,294 splats, bidirectional mesh sh
 
 ### Installation (UPM)
 
-Install via Unity Package Manager (**Window → Package Manager → + → Install package from git URL...**):
+In Unity Package Manager, choose **+ → Install package from git URL...**. For the stable release, use
 
 ```text
 https://github.com/paiams/UnityGaussianSplatting-Shadow.git?path=/package#v2.0.0-shadow.1
+```
+
+For **Indoor Walk Tools**, contact shadows and the latest light extractor, install the development branch instead. Its contents can change between updates.
+
+```text
+https://github.com/paiams/UnityGaussianSplatting-Shadow.git?path=/package#develop
 ```
 
 ### Scene Setup
@@ -94,6 +100,16 @@ Open **Tools → Gaussian Splats → Light & Probe Auto-Extractor** or click **E
 
 Set the playable bounds, click **Analyze Scene**, and review the inferred lights before applying. **Apply to Scene** creates realtime Unity lights, adds them to `GaussianSplatShadowRenderer` as `ShadowCatcher` by default, and writes persistent Custom `ReflectionProbe` cubemaps. Applying again updates the generated rig and preserves hand-authored shadow entries. Ambient lighting (HDRI Sky in HDRP) and native `LightProbeGroup` baking are opt-in. Each Apply is a single scene Undo/Redo step. Imported cubemaps stay in the output folder so Redo can restore their references.
 
+**Apply to Scene** now weights each new `ShadowCatcher` shadow by the light reaching the surface relative to the captured ambient light. Dimming a light weakens its shadow. **Shadow Strength** sets the maximum. Weighting works even if you leave ambient lighting disabled. Existing entries, manually added lights and `AutoSceneLights` keep independent shadows. Set **Catcher Ambient Luminance** to 0 on an entry to restore that behavior.
+
+Use **Custom Sample Positions** when a regular grid would land inside furniture or skip a room. Enter two to four world positions. In **Analyze Scene**, match the numbered lights in Scene view to the fixtures, then edit **World Position** and **Range** or deselect a candidate. The bounds notice is advisory. A window light may legitimately be outside.
+
+### Indoor walk tools
+
+To use your own Humanoid in an aligned indoor scan, import **Samples → Indoor Walk Tools** in Package Manager. This adds optional scripts for foot contacts, camera movement and collision setup. Supply your own scan, character and animation clips.
+
+Use an existing floor or [fit one from a nearly level scan](./package/Samples~/IndoorWalk/README.md#fit-a-walkable-floor). For a local Gaussian PLY, [import editable obstacle boxes](./package/Samples~/IndoorWalk/README.md#obstacle-boxes-from-a-ply) with PlayCanvas SplatTransform. Check doorways, drops and unscanned exits before playing. [Setup and calibration](./package/Samples~/IndoorWalk/README.md)
+
 ### Multi-light setup
 
 With the default QTSM backend, one renderer supports up to **2 Point Lights** (6 faces each), **1 Directional Light** (2 camera-fitted cascades), and **4 Spot Lights** (1 slice each). In `LightDiscoveryMode.Manual` (default), add lights to `shadowLights` in priority order. An empty list uses the legacy single-point setup. Select `AutoSceneLights` to discover active, enabled lights with shadows enabled and positive intensity. Directional lights take priority, then local lights nearest the camera.
@@ -101,6 +117,8 @@ With the default QTSM backend, one renderer supports up to **2 Point Lights** (6
 Choose `ShadowLightRole.DynamicLit` to light the splats or `ShadowCatcher` to darken their captured appearance where shadows fall. New manual entries use `DynamicLit`, strength 1. Auto-discovered lights default to `ShadowCatcher`, strength 0.85.
 
 Both use `ShadowLightBakeMode.FullBidirectionalQtsm` by default. The renderer caches splat transmittance and updates mesh depth independently when casters move. `maxDirtySlicesPerFrame` defaults to 6 for splat rebakes. For a light that only casts mesh shadows onto splats, choose `MeshToSplatOnly` and enable `enableMeshShadowCasting`. This skips that light’s splat bake and splat-cast shadows.
+
+**Optional contact shadows.** With a QTSM `ShadowCatcher` and mesh casting enabled, assign rigid `MeshRenderer` components to `contactShadowCasters` or foot-bone markers to `contactShadowSoles`. Place each marker on the underside of a shoe and scale its X and Z axes to match the contact width and length. Up to four contacts share the shadow mask across all lights. Rigid meshes take priority. Use `contactShadowLayers` to select a non-trigger floor collider and exclude the character and props. The shadow fades as the object lifts. Leave both lists empty or set `contactShadowStrength` to zero to disable it. Requires Unity 3D physics.
 
 <details>
 <summary><strong>Inspector Defaults (<code>GaussianSplatShadowRenderer</code>)</strong></summary>
@@ -120,6 +138,8 @@ Defaults for a new [GaussianSplatShadowRenderer](./package/Runtime/GaussianSplat
 | `halfResShadow` | `false` |
 | `enableMeshShadowCasting` / `enableMeshShadowReceiving` | `true` / `false` |
 | `meshShadowStrength` | `0.75` |
+| `contactShadowCasters` / `contactShadowSoles` | Both empty (off) |
+| `contactShadowLayers` / `contactShadowStrength` | Everything / `0.95` |
 | `debugViewMode` | `None` |
 
 </details>

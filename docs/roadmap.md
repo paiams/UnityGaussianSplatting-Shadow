@@ -17,7 +17,7 @@
 
 ### 보완할 핵심 과제 (현재 약점)
 1. **초기 씬 셋업 마찰(UX):** `.ply`/`.spz` 임포트 → 광원 위치·색 매칭 → `ReflectionProbe`/`LightProbe` 베이크 → 충돌 콜라이더 세팅을 원클릭 자동화로 단축 필요.
-2. **체감용 플레이어블 하이브리드 레퍼런스 부재:** 정적 조각상 비교를 넘어, 움직이는 `SkinnedMesh` 캐릭터가 3DGS 배경(나무·기둥·실내)을 걸어 다니며 `Shadow Catcher` + `Splat → Mesh` 반투명 그림자 + IBL 반사 + 동적 손전등을 체감할 수 있는 레퍼런스 데모 필요.
+2. **동적 오브젝트의 접지와 조명 일관성** — 캐릭터가 이동할 때 발밑 접촉, 스플랫에 의한 차광, 주변광과 반사가 자연스럽게 이어지도록 개선한다.
 3. **대규모 게임 맵 확장성:** 단일 `.ply`/`.spz` 로드는 방 1~2개 규모에 최적화되어 있으며, 대형 스테이지 대응을 위해 중장기적으로 `.sog` / glTF `KHR_gaussian_splatting` / 청크 LOD 스트리밍 검토 필요.
 
 ### Anti-Goals (피해야 할 방향)
@@ -100,15 +100,12 @@
 - `Shadow Catcher` 모드(원본 GS 색 보존 + 정규화 범위/콘 감쇠), 정적 QTSM / 동적 메시 뎁스 분리, `MeshToSplatOnly` 0-QTSM 슬라이스 경로, 원자적 Staging 분할 베이크, `AutoSceneLights` 주 카메라 고정 및 `LightId` 기반 캐시 매칭.
 - BiRP / URP 17 / HDRP 14·17 통합, FXC `cs_5_0` · DXC `cs_6_0` · Unity `6000.0.81f1` · `-force-vulkan` 0에러·0경고 검증 및 `readme.md` / `readme.ko.md` / `docs/render-pipeline-integration.md` 동기화.
 
-### 단기 후속 — 플레이어블 하이브리드 레퍼런스 데모 씬
-- 3DGS 실사 배경 + 움직이는 `SkinnedMesh` 캐릭터 + 태양광 `Shadow Catcher` 2-CSM + 손전등 `Dynamic Lit` Spot + IBL 반사를 한 번에 체감할 수 있는 레퍼런스 씬 및 비교 캡처 구축.
-
-### Phase 2 (최우선 차별화 무기) — Unity Editor `GS Light & Probe Auto-Extractor`
+### Phase 2 — Unity Editor `GS Light & Probe Auto-Extractor`
 - 가상 360° 큐브맵 프로브 렌더링 + 다중 프로브 삼각측량 + 고휘도 스플랫 3D 클러스터링 기반 광원 자동 추정 및 Unity `Light` 생성.
-- `ReflectionProbe` / `LightProbe` 자동 베이크 및 `GaussianSplatShadowRenderer`(`Shadow Catcher`) 원클릭 연결.
+- 추정된 광원의 위치와 범위를 검토한 뒤 `Shadow Catcher`에 연결한다. 반사 프로브 저장과 Unity 조명 프로브 베이크를 지원한다.
 
-### Phase 3 — Collision Proxy 자동 추출기 ("Drop-in Unity 3DGS Hybrid Game Toolkit" 완성)
-- `.ply` / `.spz`에서 불투명 스플랫 복셀화 또는 멀티뷰 Depth 기반 로우폴리 `MeshCollider`를 원클릭 생성하는 에디터 툴.
+### Phase 3 — 실내 보행과 충돌 설정
+- [실내 보행 도구](../package/Samples~/IndoorWalk/README.md)로 단층 바닥을 추정하고 로컬 Gaussian PLY에서 편집 가능한 장애물 상자를 생성한다. 계단, 복층과 촬영되지 않은 출구에는 별도 충돌 설정이 필요하다.
 
 ### Phase 4 (중장기) — 대규모 게임 스테이지 확장
 - `.sog` / glTF `KHR_gaussian_splatting` 표준 포맷 및 청크/LOD 스트리밍 지원 검토 (기존 정적 QTSM 캐시 + 동적 메시 뎁스 분리 구조와 결합).

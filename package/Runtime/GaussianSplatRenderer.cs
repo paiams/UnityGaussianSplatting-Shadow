@@ -9,7 +9,9 @@ using Unity.Profiling.LowLevel;
 using UnityEngine;
 using UnityEngine.Experimental.Rendering;
 using UnityEngine.Rendering;
+#if ENABLE_VR && ENABLE_VR_MODULE
 using UnityEngine.XR;
+#endif
 using SplatProps = GaussianSplatting.Runtime.GaussianSplatRenderer.Props;
 
 #if UNITY_EDITOR
@@ -522,8 +524,9 @@ namespace GaussianSplatting.Runtime
             var mpb = m_DrawProperties;
             mpb.Clear();
             mpb.SetVector(GaussianSplatRenderer.Props.SplatScreenSize, new Vector4(width, height, 0, 0));
-            mpb.SetBuffer(GaussianSplatRenderer.Props.SplatViewData, m_GpuView);
-            mpb.SetBuffer(GaussianSplatRenderer.Props.OrderBuffer, m_GpuSortKeys);
+            // Vulkan can skip the first draw if these buffers are only on the property block.
+            m_MatSplats.SetBuffer(GaussianSplatRenderer.Props.SplatViewData, m_GpuView);
+            m_MatSplats.SetBuffer(GaussianSplatRenderer.Props.OrderBuffer, m_GpuSortKeys);
             mpb.SetConstantBuffer(GaussianSplatRenderer.Props.SplatGlobalUniforms, m_GlobalUniforms, 0, m_GlobalUniforms.stride);
             cmb.BeginSample(s_ProfDraw);
             cmb.DrawProcedural(m_QuadIndexBuffer, Matrix4x4.identity, m_MatSplats, 0, MeshTopology.Triangles, 6, m_SplatCount, mpb);
@@ -550,8 +553,12 @@ namespace GaussianSplatting.Runtime
         {
             Matrix4x4 gpuProjection = projection ?? GL.GetGPUProjectionMatrix(cam.projectionMatrix, true);
             Matrix4x4 viewMatrix = view ?? cam.worldToCameraMatrix;
-            width = width > 0 ? width : (XRSettings.eyeTextureWidth != 0 ? XRSettings.eyeTextureWidth : cam.pixelWidth);
-            height = height > 0 ? height : (XRSettings.eyeTextureHeight != 0 ? XRSettings.eyeTextureHeight : cam.pixelHeight);
+#if ENABLE_VR && ENABLE_VR_MODULE
+            if (width <= 0) width = XRSettings.eyeTextureWidth;
+            if (height <= 0) height = XRSettings.eyeTextureHeight;
+#endif
+            if (width <= 0) width = cam.pixelWidth;
+            if (height <= 0) height = cam.pixelHeight;
             CacheViewDataForAllSplats(cam, cmb, gpuProjection, viewMatrix, width, height);
             SortAllSplats(cam, cmb);
             RenderAllSplats(cam, cmb, gpuProjection, viewMatrix, width, height);
@@ -599,8 +606,8 @@ namespace GaussianSplatting.Runtime
                     Uniforms = new GraphicsBuffer(GraphicsBuffer.Target.Constant, 1, UnsafeUtility.SizeOf<SplatGlobalUniforms>());
                     Uniforms.SetData(new[] { new SplatGlobalUniforms { transparencyMode = (uint)TransparencyMode.SortedBlended } });
 
-                    DrawProperties.SetBuffer(SplatProps.SplatViewData, View);
-                    DrawProperties.SetBuffer(SplatProps.OrderBuffer, Keys);
+                    Material.SetBuffer(SplatProps.SplatViewData, View);
+                    Material.SetBuffer(SplatProps.OrderBuffer, Keys);
                     DrawProperties.SetConstantBuffer(SplatProps.SplatGlobalUniforms, Uniforms, 0, Uniforms.stride);
                 }
                 catch
@@ -1020,7 +1027,12 @@ namespace GaussianSplatting.Runtime
 #if UNITY_EDITOR
         internal int EditorSourceRevision { get; private set; }
 
-        internal void EditorReadSplats(int revision, float minOpacity, Action<Vector3, Color, float, float> visit)
+        internal void EditorReadSplats(int revision, float minOpacity, Action<Vector3, Color, float, float> visit) =>
+            EditorReadSplats(revision, minOpacity, (position, color, opacity, radius, _) =>
+                visit(position, color, opacity, radius), includeSH: false);
+
+        internal void EditorReadSplats(int revision, float minOpacity, Action<Vector3, Color, float, float, float> visit,
+            bool includeSH = true)
         {
             const int chunkSize = 65536;
             int count = m_SplatCount;
@@ -1028,6 +1040,12 @@ namespace GaussianSplatting.Runtime
             var positions = new uint[capacity * 3];
             var geometry = new uint[capacity * 3];
             var colors = new uint[capacity];
+            // Raw buffer readback uses uint words and the packed half range starts each aligned record.
+            int shStrideBytes = GaussianUtils.GetSHDataSize(m_SHCoefficients);
+            int shStrideWords = shStrideBytes / sizeof(uint);
+            bool readSH = includeSH && shStrideBytes > 0 && shStrideBytes % sizeof(uint) == 0 &&
+                m_GpuSHData != null && m_GpuSHData.IsValid() && m_GpuSHData.count >= (long)count * shStrideWords;
+            var shData = readSH ? new uint[capacity * shStrideWords] : null;
             var localToWorld = transform.localToWorldMatrix;
             var worldScale = transform.lossyScale;
             float radiusScale = Mathf.Max(Mathf.Abs(worldScale.x), Mathf.Max(Mathf.Abs(worldScale.y), Mathf.Abs(worldScale.z)))
@@ -1041,12 +1059,14 @@ namespace GaussianSplatting.Runtime
                 m_GpuPosData.GetData(positions, 0, start * 3, length * 3);
                 m_GpuOtherData.GetData(geometry, 0, start * 3, length * 3);
                 m_GpuColorData.GetData(colors, 0, start, length);
+                if (shData != null)
+                    m_GpuSHData.GetData(shData, 0, start * shStrideWords, length * shStrideWords);
                 for (int i = 0; i < length; ++i)
                 {
                     int word = 3 * i;
                     uint scaleZOpacity = geometry[word + 2];
                     float opacity = math.f16tof32(scaleZOpacity >> 16);
-                    if (opacity < minOpacity)
+                    if (!(opacity >= minOpacity))
                         continue;
 
                     uint scaleXY = geometry[word + 1];
@@ -1062,7 +1082,8 @@ namespace GaussianSplatting.Runtime
                     float step = math.asfloat(((packed >> 30) + 116u) << 23);
                     float LinearChannel(uint bits) => Mathf.GammaToLinearSpace(Mathf.Max(0f, (bits & 1023u) * step - 0.3125f));
                     var color = new Color(LinearChannel(packed), LinearChannel(packed >> 10), LinearChannel(packed >> 20));
-                    visit(localToWorld.MultiplyPoint3x4(localPosition), color, opacity, radius);
+                    float shRange = shData != null ? math.f16tof32(shData[i * shStrideWords] & 0xffffu) : 0f;
+                    visit(localToWorld.MultiplyPoint3x4(localPosition), color, opacity, radius, shRange);
                 }
             }
             if (EditorSourceRevision != revision)

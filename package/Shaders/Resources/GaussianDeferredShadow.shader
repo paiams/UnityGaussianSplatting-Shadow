@@ -30,6 +30,8 @@ float4x4 _GSSceneDepthInvProj;
 float4x4 _GSSceneDepthInvVP;
 float4 _GSCameraPos;
 float4 _GSShadowDenoiseParams;
+float4 _GSContactParams; // count, strength
+float4 _GSContacts[4 * 3]; // center/width, half segment/core radius, normal/relative gap
 int _GSDebugViewMode;
 
 struct v2f
@@ -232,6 +234,42 @@ float BilateralWeight(int2 px, float centerDepth, float depthSigma, float3 cente
     return weight * normalWeight;
 }
 
+float ContactVisibility(float3 worldPos, float depthStdDev)
+{
+    float visibility = 1.0;
+    float3 toEye = ReceiverViewDirection(worldPos);
+    [loop]
+    for (int k = 0; k < 3 * (int)_GSContactParams.x; k += 3)
+    {
+        float4 source = _GSContacts[k];
+        float4 segment = _GSContacts[k + 1];
+        float3 axis = segment.xyz;
+        float4 plane = _GSContacts[k + 2];
+        float facing = dot(plane.xyz, toEye);
+        float3 delta = worldPos - source.xyz;
+        float error = dot(delta, plane.xyz);
+        // Low-opacity surfaces can put mean splat depth far behind the support. Keep nearer occluders.
+        float tolerance = source.w + min(2.0 * depthStdDev, 12.0 * source.w);
+        if (facing <= 0.02 || error > source.w || error < -2.0 * tolerance)
+            continue;
+        delta -= toEye * (error / facing);
+        delta -= axis * clamp(dot(delta, axis) / max(dot(axis, axis), 1e-8), -1.0, 1.0);
+        float d2 = dot(delta, delta) / (source.w * source.w);
+        if (d2 >= 36.0) continue;
+
+        float gate = smoothstep(0.02, 0.15, facing) * (1.0 - smoothstep(tolerance, 2.0 * tolerance, -error))
+            * (1.0 - smoothstep(0.5 * source.w, source.w, error));
+        // A thin sole has a broad contact patch. Its dark core fades faster than the surrounding shade.
+        float edge = max(0.0, sqrt(d2) - segment.w);
+        float gap = plane.w;
+        float core = rcp(1.0 + 2.0 * edge * edge + 7.0 * gap);
+        float soft = rcp(1.0 + 0.16 * d2 + gap * (1.0 + gap));
+        float fade = (1.0 - smoothstep(9.0, 36.0, d2)) * (1.0 - smoothstep(1.0, 3.0, gap));
+        visibility *= 1.0 - _GSContactParams.y * gate * fade * (0.5 * (core + soft));
+    }
+    return visibility;
+}
+
 float4 EmptyShadowMask()
 {
     return float4(_GSMultiLightMode == 0u ? 1.0 : 0.0, 0, 0, 1);
@@ -248,6 +286,8 @@ float4 SampleDeferredGaussianShadow(int2 px, float2 depth, float alpha, float2 p
     if (_GSMultiLightMode != 0u)
     {
         float4 mask = GS_EvaluateMultiLightReceiver(worldPos, normal, depthStdDev, pixelCoord);
+        if (_GSContactParams.x > 0.0)
+            mask.a *= ContactVisibility(worldPos, depthStdDev);
         mask.a = lerp(1.0, mask.a, smoothstep(0.005, 0.05, alpha));
         return mask;
     }

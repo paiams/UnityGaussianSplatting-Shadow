@@ -179,11 +179,29 @@ namespace GaussianSplatting.Editor
                 InvalidateAnalysis();
             }
             s.samplePointCount = EditorGUILayout.IntSlider("Sample Points", s.samplePointCount, 2, 4);
-            s.verticalSampleOffset = EditorGUILayout.FloatField("Sample Height Offset", s.verticalSampleOffset);
+            s.useCustomSamplePoints = EditorGUILayout.Toggle("Custom Sample Positions", s.useCustomSamplePoints);
+            if (s.useCustomSamplePoints)
+            {
+                s.customSamplePoints ??= new List<Vector3>();
+                if (s.customSamplePoints.Count < s.samplePointCount)
+                {
+                    var bounds = s.useCustomBounds ? s.playableBounds : GSCubemapCapture.ComputeDefaultPlayableBounds(m_Sources);
+                    var defaults = GSCubemapCapture.GenerateSamplePoints(bounds, new GSExtractionSettings
+                        { samplePointCount = s.samplePointCount, verticalSampleOffset = s.verticalSampleOffset });
+                    for (int i = s.customSamplePoints.Count; i < defaults.Length; ++i)
+                        s.customSamplePoints.Add(defaults[i]);
+                }
+                if (s.customSamplePoints.Count > s.samplePointCount)
+                    s.customSamplePoints.RemoveRange(s.samplePointCount, s.customSamplePoints.Count - s.samplePointCount);
+                for (int i = 0; i < s.customSamplePoints.Count; ++i)
+                    s.customSamplePoints[i] = EditorGUILayout.Vector3Field($"Sample {i + 1} (World)", s.customSamplePoints[i]);
+            }
+            else
+                s.verticalSampleOffset = EditorGUILayout.FloatField("Sample Height Offset", s.verticalSampleOffset);
             s.cubemapResolution = EditorGUILayout.IntSlider("Capture Face Resolution", s.cubemapResolution, 64, 512);
             s.allowDirectionalLight = EditorGUILayout.Toggle("Allow Directional Light", s.allowDirectionalLight);
-            s.maxPointLights = EditorGUILayout.IntSlider("Max Point Lights", s.maxPointLights, 0, 2);
-            s.maxSpotLights = EditorGUILayout.IntSlider("Max Spot Lights", s.maxSpotLights, 0, 4);
+            s.maxPointLights = EditorGUILayout.IntSlider("Max Point Lights", s.maxPointLights, 0, 16);
+            s.maxSpotLights = EditorGUILayout.IntSlider("Max Spot Lights", s.maxSpotLights, 0, 16);
             s.shadowStrength = EditorGUILayout.Slider("Default Shadow Strength", s.shadowStrength, 0f, 1f);
             s.lightRole = (Shadow.ShadowLightRole)EditorGUILayout.EnumPopup("Default Shadow Role", s.lightRole);
             s.bakeMode = (Shadow.ShadowLightBakeMode)EditorGUILayout.EnumPopup("Default Shadow Bake Mode", s.bakeMode);
@@ -219,12 +237,23 @@ namespace GaussianSplatting.Editor
             foreach (var warning in m_Inference.Warnings)
                 EditorGUILayout.HelpBox(warning, MessageType.Warning);
 
-            foreach (var light in m_Inference.Lights)
+            EditorGUI.BeginChangeCheck();
+            for (int i = 0; i < m_Inference.Lights.Count; ++i)
             {
+                var light = m_Inference.Lights[i];
                 using var box = new EditorGUILayout.VerticalScope(EditorStyles.helpBox);
-                light.Accepted = EditorGUILayout.ToggleLeft($"{light.Label} ({light.Confidence:P0} confidence)", light.Accepted);
+                light.Accepted = EditorGUILayout.ToggleLeft($"{i + 1}. {light.Label} ({light.Confidence:P0} confidence)", light.Accepted);
                 using var disabled = new EditorGUI.DisabledScope(!light.Accepted);
                 light.Type = (LightType)EditorGUILayout.IntPopup("Type", (int)light.Type, LightTypeNames, LightTypes);
+                if (light.Type != LightType.Directional)
+                {
+                    var position = EditorGUILayout.Vector3Field("World Position", light.Position);
+                    if (float.IsFinite(position.sqrMagnitude)) light.Position = position;
+                    float range = EditorGUILayout.FloatField("Range", light.Range);
+                    if (float.IsFinite(range)) light.Range = Mathf.Max(0f, range);
+                    if (!m_Capture.PlayableBounds.Contains(light.Position))
+                        EditorGUILayout.HelpBox("Outside the captured playable bounds. Check the fixture in Scene view.", MessageType.Info);
+                }
                 light.Role = (Shadow.ShadowLightRole)EditorGUILayout.EnumPopup("Shadow Role", light.Role);
                 light.BakeMode = (Shadow.ShadowLightBakeMode)EditorGUILayout.EnumPopup("Shadow Bake Mode", light.BakeMode);
                 light.RelativeIntensity = Mathf.Max(0f, EditorGUILayout.FloatField("Relative Intensity", light.RelativeIntensity));
@@ -234,6 +263,7 @@ namespace GaussianSplatting.Editor
                 if (colorChange.changed)
                     light.LinearColor = lightColor.linear;
             }
+            if (EditorGUI.EndChangeCheck()) SceneView.RepaintAll();
         }
 
         int CurrentSourceRevisionHash()
@@ -256,6 +286,7 @@ namespace GaussianSplatting.Editor
                 if (m_Capture == null) return false;
                 EditorUtility.DisplayProgressBar(titleContent.text, "Inferring lights…", 0.75f);
                 m_Inference = GSLightInference.Infer(m_Capture, m_Settings);
+                SceneView.RepaintAll();
                 return true;
             }
             catch (Exception e)
@@ -284,7 +315,27 @@ namespace GaussianSplatting.Editor
             if (Event.current.type != EventType.Repaint || !m_Sources.Exists(IsReady)) return;
             var bounds = m_Settings.useCustomBounds ? m_Settings.playableBounds : GSCubemapCapture.ComputeDefaultPlayableBounds(m_Sources);
             using (new Handles.DrawingScope(new Color(0.25f, 0.8f, 1f)))
+            {
                 Handles.DrawWireCube(bounds.center, bounds.size);
+                if (m_Settings.useCustomSamplePoints && m_Settings.customSamplePoints != null)
+                    for (int i = 0; i < m_Settings.customSamplePoints.Count; ++i)
+                    {
+                        var p = m_Settings.customSamplePoints[i];
+                        if (!float.IsFinite(p.sqrMagnitude)) continue;
+                        Handles.DrawWireDisc(p, Vector3.up, 0.1f);
+                        Handles.Label(p, $"  Sample {i + 1}");
+                    }
+            }
+            if (m_Inference == null) return;
+            for (int i = 0; i < m_Inference.Lights.Count; ++i)
+            {
+                var light = m_Inference.Lights[i];
+                if (!light.Accepted || light.Type == LightType.Directional) continue;
+                using var color = new Handles.DrawingScope(Color.yellow);
+                Handles.SphereHandleCap(0, light.Position, Quaternion.identity,
+                    HandleUtility.GetHandleSize(light.Position) * 0.1f, EventType.Repaint);
+                Handles.Label(light.Position, $"  {i + 1}. {light.Label}");
+            }
         }
     }
 }
