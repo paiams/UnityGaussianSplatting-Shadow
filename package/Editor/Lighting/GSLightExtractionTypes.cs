@@ -74,7 +74,7 @@ namespace GaussianSplatting.Editor
         };
     }
 
-    /// <summary>A bright SH0 sample, with source opacity and an estimated world-space scale radius.</summary>
+    /// <summary>A bright SH0 sample with opacity, scale radius, and higher-order SH magnitude.</summary>
     public struct GSEmissiveSplatPoint
     {
         public Vector3 WorldPosition;
@@ -82,12 +82,91 @@ namespace GaussianSplatting.Editor
         public float Luminance;
         public float Opacity;
         public float Radius;
+        public float ShAcRange;
+
+        internal float DcDominance
+        {
+            get
+            {
+                if (!(ShAcRange > 0f))
+                    return 1f;
+                // ShAcRange is a per-channel peak, so compare it with the channel peak of the DC color.
+                float dc = Mathf.Max(Luminance, LinearColor.maxColorComponent);
+                return dc > 0f ? Mathf.Clamp01(dc / (dc + 1.5f * ShAcRange)) : 0f;
+            }
+        }
+    }
+
+    internal sealed partial class GSLuminanceGrid
+    {
+        const float MaxCellIndex = 1.0e6f;
+        readonly Vector3 m_Origin;
+        readonly Bounds m_Bounds;
+        readonly Dictionary<Vector3Int, Vector2> m_Voxels = new();
+        internal readonly float VoxelSize;
+
+        internal GSLuminanceGrid(Bounds playable)
+        {
+            m_Origin = playable.center;
+            VoxelSize = Mathf.Clamp(playable.extents.magnitude * 0.05f, 0.25f, 0.5f);
+            // Splats far outside the playable area cannot influence local contrast, so they are never stored.
+            var bounds = playable;
+            bounds.Expand(2f * Mathf.Max(playable.extents.magnitude, 4f * VoxelSize));
+            m_Bounds = bounds;
+        }
+
+        internal bool TryKey(Vector3 position, out Vector3Int key)
+        {
+            key = default;
+            if (!float.IsFinite(position.x) || !float.IsFinite(position.y) || !float.IsFinite(position.z) ||
+                !m_Bounds.Contains(position))
+                return false;
+            Vector3 scaled = (position - m_Origin) / VoxelSize;
+            if (!(Mathf.Abs(scaled.x) < MaxCellIndex && Mathf.Abs(scaled.y) < MaxCellIndex && Mathf.Abs(scaled.z) < MaxCellIndex))
+                return false;
+            key = Vector3Int.FloorToInt(scaled);
+            return true;
+        }
+
+        internal void Accumulate(Vector3 position, float luminance, float opacity)
+        {
+            if (!(float.IsFinite(luminance) && luminance >= 0f && float.IsFinite(opacity) && opacity > 0f) ||
+                !TryKey(position, out var key))
+                return;
+            opacity = Mathf.Min(opacity, 1f);
+            m_Voxels.TryGetValue(key, out Vector2 sums);
+            m_Voxels[key] = sums + new Vector2(luminance * opacity, opacity);
+        }
+
+        internal float ShellContrast(HashSet<Vector3Int> core, float luminance, out float peak)
+        {
+            var occupied = new HashSet<Vector3Int>();
+            float sum = 0f;
+            peak = 0f;
+            foreach (var cell in core)
+            for (int z = -2; z <= 2; ++z)
+            for (int y = -2; y <= 2; ++y)
+            for (int x = -2; x <= 2; ++x)
+            {
+                var key = cell + new Vector3Int(x, y, z);
+                if (core.Contains(key) || !m_Voxels.TryGetValue(key, out Vector2 sums) || !occupied.Add(key))
+                    continue;
+                if (!(sums.y > 0f))
+                    continue;
+                float sample = sums.x / sums.y;
+                sum += sample;
+                peak = Mathf.Max(peak, sample);
+            }
+            return occupied.Count > 0 ? luminance / Mathf.Max(0.00001f, sum / occupied.Count) : 0f;
+        }
     }
 
     public sealed class GSCaptureBundle
     {
         public GSProbeCubemapData[] Probes;
         public GSEmissiveSplatPoint[] EmissiveSplats;
+        internal GSLuminanceGrid LuminanceGrid;
+        internal GSLuminanceGrid RadianceGrid;
         public Bounds SceneBounds;
         public Bounds PlayableBounds;
         public int SourceRevisionHash;
@@ -119,5 +198,6 @@ namespace GaussianSplatting.Editor
         public float OutdoorConfidence;
         public SphericalHarmonicsL2 AmbientSH;
         public List<string> Warnings = new();
+        internal GSIndoorLightInference.Diagnostics IndoorDiagnostics;
     }
 }
