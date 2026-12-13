@@ -15,6 +15,11 @@
       "displayName": "Hybrid Reference Demo",
       "description": "Playable hybrid 3DGS + Unity mesh character demo with multi-light QTSM, Shadow Catcher, dynamic spot relighting, and automated 2x3 comparison capture across BiRP, URP, and HDRP.",
       "path": "Samples~/HybridReferenceDemo"
+    },
+    {
+      "displayName": "Indoor Humanoid Walk",
+      "description": "Set up a third-person walker with your own Humanoid, idle and walk clips, scan and collision geometry. Includes foot contacts and camera collision.",
+      "path": "Samples~/IndoorWalk"
     }
   ]
 }
