@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MIT
 using System;
+using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.Rendering;
+using UnityEngine.SceneManagement;
 using Shadow = GaussianSplatting.Runtime.GaussianSplatShadowRenderer;
 
 namespace GaussianSplatting.Editor
@@ -11,6 +13,9 @@ namespace GaussianSplatting.Editor
         public static void Run()
         {
             CheckCatcherWeights();
+#if ENABLE_PHYSICS
+            CheckContactCasters();
+#endif
             CheckTwoLights();
             CheckPendantLights();
         }
@@ -32,6 +37,47 @@ namespace GaussianSplatting.Editor
                 throw new InvalidOperationException("Only extracted catchers should track direct light relative to ambient.");
         }
 
+#if ENABLE_PHYSICS
+        static void CheckContactCasters()
+        {
+            var scene = EditorSceneManager.NewPreviewScene();
+            try
+            {
+                var root = new GameObject("Contact check");
+                SceneManager.MoveGameObjectToScene(root, scene);
+                var floor = root.AddComponent<BoxCollider>();
+                floor.center = Vector3.down * 0.5f;
+                var caster = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                caster.transform.SetParent(root.transform, false);
+                caster.transform.localScale = new Vector3(0.16f, 0.04f, 0.32f);
+                caster.transform.localPosition = Vector3.up * 0.02f;
+                caster.GetComponent<Collider>().enabled = false;
+                Physics.SyncTransforms();
+
+                var owner = new GameObject("Shadow settings");
+                owner.SetActive(false);
+                owner.transform.SetParent(root.transform, false);
+                var shadows = owner.AddComponent<Shadow>();
+                var mesh = caster.GetComponent<MeshRenderer>();
+                if (shadows.CollectContacts() != 0)
+                    throw new InvalidOperationException("Contacts must be opt-in.");
+                shadows.contactShadowCasters = new[] { mesh, mesh };
+                if (shadows.CollectContacts() != 1)
+                    throw new InvalidOperationException("One supported mesh must produce one contact.");
+                shadows.contactShadowLayers = 0;
+                if (shadows.CollectContacts() != 0)
+                    throw new InvalidOperationException("Excluded floors must not receive contacts.");
+                shadows.contactShadowLayers = ~0;
+                caster.transform.position = Vector3.up;
+                if (shadows.CollectContacts() != 0)
+                    throw new InvalidOperationException("An airborne mesh must lose contact.");
+            }
+            finally
+            {
+                EditorSceneManager.ClosePreviewScene(scene);
+            }
+        }
+#endif
 
         static void CheckTwoLights()
         {
