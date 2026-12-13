@@ -96,6 +96,16 @@ Set the playable bounds, click **Analyze Scene**, and review the inferred lights
 
 **Apply to Scene** now weights each new `ShadowCatcher` shadow by the light reaching the surface relative to the captured ambient light. Dimming a light weakens its shadow. **Shadow Strength** sets the maximum. Weighting works even if you leave ambient lighting disabled. Existing entries, manually added lights and `AutoSceneLights` keep independent shadows. Set **Catcher Ambient Luminance** to 0 on an entry to restore that behavior.
 
+Use **Custom Sample Positions** when a regular grid would land inside furniture or skip a room. Enter two to four world positions. In **Analyze Scene**, match the numbered lights in Scene view to the fixtures, then edit **World Position** and **Range** or deselect a candidate. The bounds notice is advisory. A window light may legitimately be outside.
+
+### Indoor Humanoid Walk
+
+Import **Samples → Indoor Humanoid Walk** from this checkout. Place your own Humanoid on a collision floor, select its Animator root, and choose **Tools → Gaussian Splats → Indoor Walk → Prepare Selected Humanoid**. Assign looping idle and walk clips, the floor and camera obstacle layers, and a main camera. Use WASD or arrows to walk, Q/E or right-drag to turn, and R to reset. The sample supports the Input System and legacy input.
+
+For an aligned, nearly level indoor scan, keep your floor or select **Indoor Walker** and use [Fit Walkable Floor](./package/Samples~/IndoorWalk/README.md#fit-a-walkable-floor). For a local Gaussian PLY, [generate editable obstacle boxes](./package/Samples~/IndoorWalk/README.md#obstacle-boxes-from-a-ply) with PlayCanvas SplatTransform. Inspect exits and furniture, then save. The follow camera adjusts its near clip plane in corners. The player has no extra dependencies. [Two additional indoor playtests and limitations (Korean)](./docs/indoor-transfer.md)
+
+The walker sets up heel and forefoot markers for skinned shoes. **Contact Shadow Soles** and **Contact Shadow Casters** share four slots, with rigid meshes first. Scans, characters and animations stay outside the package. [Setup and calibration](./package/Samples~/IndoorWalk/README.md) · [Windows playtest and limitations (Korean)](./docs/indoor-walk.md)
+
 ### Hybrid Reference Demo
 
 In Package Manager, import **Samples → Hybrid Reference Demo**, then choose **Tools → Gaussian Splats → Hybrid Demo → Build Rig**. Walk a mesh character through a 3DGS backdrop and compare **Unshadowed**, **Proxy-Only**, and **Multi-Light QTSM**. The demo menu also validates pipeline setup, opens the Light & Probe Auto-Extractor for the backdrop, and captures both poses as a 2×3 comparison with a contact sheet and manifest. [Sample setup and controls](./package/Samples~/HybridReferenceDemo/README.md)
@@ -110,7 +120,7 @@ Choose `ShadowLightRole.DynamicLit` to light the splats or `ShadowCatcher` to da
 
 Both use `ShadowLightBakeMode.FullBidirectionalQtsm` by default. The renderer caches splat transmittance and updates mesh depth independently when casters move. `maxDirtySlicesPerFrame` defaults to 6 for splat rebakes. For a light that only casts mesh shadows onto splats, choose `MeshToSplatOnly` and enable `enableMeshShadowCasting`. This skips that light’s splat bake and splat-cast shadows.
 
-**Optional contact shadows.** With a QTSM `ShadowCatcher` and mesh casting enabled, assign up to four sole or prop `MeshRenderer` components to `contactShadowCasters`. Use `contactShadowLayers` to select a non-trigger floor collider and exclude the character and props. The local shadow fades as the mesh lifts. It uses the existing shadow mask once across all lights. Leave the list empty or set `contactShadowStrength` to zero to disable it. This approximation needs Unity 3D physics and works best with upright, rigid objects.
+**Optional contact shadows.** With a QTSM `ShadowCatcher` and mesh casting enabled, assign rigid `MeshRenderer` components to `contactShadowCasters` or foot-bone markers to `contactShadowSoles`. Place each marker on the underside of a shoe and scale its X and Z axes to match the contact width and length. Up to four contacts share the shadow mask across all lights. Rigid meshes take priority. Use `contactShadowLayers` to select a non-trigger floor collider and exclude the character and props. The shadow fades as the object lifts. Leave both lists empty or set `contactShadowStrength` to zero to disable it. Requires Unity 3D physics.
 
 <details>
 <summary><strong>Inspector Defaults (<code>GaussianSplatShadowRenderer</code>)</strong></summary>
@@ -130,7 +140,8 @@ Defaults for a new [GaussianSplatShadowRenderer](./package/Runtime/GaussianSplat
 | `halfResShadow` | `false` |
 | `enableMeshShadowCasting` / `enableMeshShadowReceiving` | `true` / `false` |
 | `meshShadowStrength` | `0.75` |
-| `contactShadowCasters` / `contactShadowLayers` / `contactShadowStrength` | Empty (off) / Everything / `0.95` |
+| `contactShadowCasters` / `contactShadowSoles` | Both empty (off) |
+| `contactShadowLayers` / `contactShadowStrength` | Everything / `0.95` |
 | `debugViewMode` | `None` |
 
 </details>
