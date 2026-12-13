@@ -9,7 +9,9 @@ using Unity.Profiling.LowLevel;
 using UnityEngine;
 using UnityEngine.Experimental.Rendering;
 using UnityEngine.Rendering;
+#if ENABLE_VR && ENABLE_VR_MODULE
 using UnityEngine.XR;
+#endif
 using SplatProps = GaussianSplatting.Runtime.GaussianSplatRenderer.Props;
 
 #if UNITY_EDITOR
@@ -551,8 +553,12 @@ namespace GaussianSplatting.Runtime
         {
             Matrix4x4 gpuProjection = projection ?? GL.GetGPUProjectionMatrix(cam.projectionMatrix, true);
             Matrix4x4 viewMatrix = view ?? cam.worldToCameraMatrix;
-            width = width > 0 ? width : (XRSettings.eyeTextureWidth != 0 ? XRSettings.eyeTextureWidth : cam.pixelWidth);
-            height = height > 0 ? height : (XRSettings.eyeTextureHeight != 0 ? XRSettings.eyeTextureHeight : cam.pixelHeight);
+#if ENABLE_VR && ENABLE_VR_MODULE
+            if (width <= 0) width = XRSettings.eyeTextureWidth;
+            if (height <= 0) height = XRSettings.eyeTextureHeight;
+#endif
+            if (width <= 0) width = cam.pixelWidth;
+            if (height <= 0) height = cam.pixelHeight;
             CacheViewDataForAllSplats(cam, cmb, gpuProjection, viewMatrix, width, height);
             SortAllSplats(cam, cmb);
             RenderAllSplats(cam, cmb, gpuProjection, viewMatrix, width, height);
