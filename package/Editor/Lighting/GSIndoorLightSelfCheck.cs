@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 using System;
 using UnityEngine;
+using UnityEngine.Rendering;
+using Shadow = GaussianSplatting.Runtime.GaussianSplatShadowRenderer;
 
 namespace GaussianSplatting.Editor
 {
@@ -8,9 +10,28 @@ namespace GaussianSplatting.Editor
     {
         public static void Run()
         {
+            CheckCatcherWeights();
             CheckTwoLights();
             CheckPendantLights();
         }
+
+        static void CheckCatcherWeights()
+        {
+            var manual = new Shadow.ShadowLightEntry(null) { role = Shadow.ShadowLightRole.ShadowCatcher };
+            var light = new GSExtractedLight { Role = manual.role, ShadowStrength = 0.85f };
+            var ambient = new SphericalHarmonicsL2();
+            ambient[0, 0] = ambient[1, 0] = ambient[2, 0] = 0.25f;
+            var entry = GSLightRig.CreateShadowEntry(null, light, ambient);
+            light.Role = Shadow.ShadowLightRole.DynamicLit;
+            var dynamicLit = GSLightRig.CreateShadowEntry(null, light, ambient);
+            if (manual.CatcherWeight(Color.white) >= 0f || dynamicLit.catcherAmbientLuminance != 0f ||
+                entry.shadowStrength != 0.85f ||
+                !Mathf.Approximately(entry.CatcherWeight(Color.white), 4f) ||
+                !Mathf.Approximately(entry.CatcherWeight(Color.white * 0.01f), 0.04f) ||
+                entry.CatcherWeight(Color.black) != 0f)
+                throw new InvalidOperationException("Only extracted catchers should track direct light relative to ambient.");
+        }
+
 
         static void CheckTwoLights()
         {

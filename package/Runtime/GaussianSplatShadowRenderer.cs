@@ -29,6 +29,8 @@ namespace GaussianSplatting.Runtime
             public ShadowLightRole role;
             public ShadowLightBakeMode bakeMode;
             [Range(0f, 1f)] public float shadowStrength;
+            [Min(0f), Tooltip("ShadowCatcher: 추출한 환경광 밝기를 기준으로 그림자를 나눕니다. 0이면 기존처럼 각 그림자를 독립적으로 적용합니다.")]
+            public float catcherAmbientLuminance;
             public bool enabled;
             [SerializeField, HideInInspector] bool m_Initialized;
 
@@ -38,8 +40,18 @@ namespace GaussianSplatting.Runtime
                 role = ShadowLightRole.DynamicLit;
                 bakeMode = ShadowLightBakeMode.FullBidirectionalQtsm;
                 shadowStrength = 1f;
+                catcherAmbientLuminance = 0f;
                 enabled = true;
                 m_Initialized = true;
+            }
+
+            internal static float Luminance(float r, float g, float b) => 0.2126f * r + 0.7152f * g + 0.0722f * b;
+
+            internal float CatcherWeight(Color linearLight)
+            {
+                // Negative selects independent shadows; zero is a weighted light with no energy.
+                if (!(catcherAmbientLuminance > 0f)) return -1f;
+                return Mathf.Max(0f, Luminance(linearLight.r, linearLight.g, linearLight.b)) / Mathf.Max(catcherAmbientLuminance, 1e-5f);
             }
 
             internal void InitializeInspectorDefaults()
@@ -1910,7 +1922,7 @@ namespace GaussianSplatting.Runtime
                 float near = fit.First.Near, far = fit.First.Far;
                 m_LightNearFarBias[i] = new Vector4(near, far, shadowBias, lightRadius);
                 m_LightSliceInfo[i] = new Vector4(state.Published ? state.QtsmBase : -1,
-                    state.Published && state.MeshValid ? state.MeshBase : -1, state.SliceCount, (int)state.Entry.role);
+                    state.Published && state.MeshValid ? state.MeshBase : -1, state.Entry.CatcherWeight(color), (int)state.Entry.role);
                 hasShadowCatcher |= state.Entry.role == ShadowLightRole.ShadowCatcher;
                 hasDynamicLit |= state.Entry.role == ShadowLightRole.DynamicLit;
                 if (directional)
@@ -2157,6 +2169,7 @@ namespace GaussianSplatting.Runtime
                     hash.Add(light.innerSpotAngle);
                     hash.Add(state.Entry.role);
                     hash.Add(state.Entry.shadowStrength);
+                    hash.Add(state.Entry.catcherAmbientLuminance);
                     hash.Add(state.Entry.bakeMode);
                     hash.Add(state.PublishedFit.RefCameraPosition.w);
                     hash.Add(state.PublishedFit.RefCameraForward.w);
