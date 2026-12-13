@@ -181,8 +181,10 @@ namespace GaussianSplatting.Runtime
         public float meshShadowStrength = 0.75f;
 
         [Header("접촉 그림자 (QTSM ShadowCatcher)")]
-        [Tooltip("발이나 소품처럼 바닥 가까이 있는 메시를 최대 4개 지정합니다. 비어 있으면 추가 계산을 하지 않습니다.")]
+        [Tooltip("발이나 소품처럼 바닥 가까이 있는 메시를 지정합니다. 밑창 접촉점보다 먼저 처리하며 두 목록을 합쳐 최대 4개입니다.")]
         public MeshRenderer[] contactShadowCasters = System.Array.Empty<MeshRenderer>();
+        [Tooltip("스킨드 메시의 밑창 중앙에 빈 Transform을 놓습니다. X 크기는 폭, Z 크기는 길이입니다. 기존 메시와 합쳐 최대 4개입니다.")]
+        public Transform[] contactShadowSoles = System.Array.Empty<Transform>();
         [Tooltip("접지를 판정할 충돌체 레이어입니다. 캐릭터와 소품 자체는 제외하세요.")]
         public LayerMask contactShadowLayers = ~0;
         [Range(0f, 1f)] public float contactShadowStrength = 0.95f;
@@ -1993,9 +1995,9 @@ namespace GaussianSplatting.Runtime
         {
             int count = 0;
 #if ENABLE_PHYSICS
-            if (!enableMeshShadowCasting || !(contactShadowStrength > 0f) || contactShadowCasters == null)
+            if (!enableMeshShadowCasting || !(contactShadowStrength > 0f))
                 return 0;
-            for (int i = 0; i < contactShadowCasters.Length; i++)
+            for (int i = 0; contactShadowCasters != null && i < contactShadowCasters.Length; i++)
             {
                 var caster = contactShadowCasters[i];
                 if (!caster || !caster.enabled || !caster.gameObject.activeInHierarchy ||
@@ -2017,27 +2019,53 @@ namespace GaussianSplatting.Runtime
 
                 // Use the support plane rather than mean splat depth, which can fall behind a dark floor.
                 var normal = hit.normal;
-                var axis = Vector3.ProjectOnPlane(forward, normal);
                 float height = Mathf.Abs(Vector3.Dot(tr.TransformVector(0f, ext.y, 0f), normal)) +
                     Mathf.Abs(Vector3.Dot(right, normal)) + Mathf.Abs(Vector3.Dot(forward, normal));
                 // A rolling sphere's support does not change when its local bounding box rotates.
                 if (caster.TryGetComponent<SphereCollider>(out var sphere) && sphere.enabled && !sphere.isTrigger)
                 {
                     height = width;
-                    axis = Vector3.zero;
+                    forward = Vector3.zero;
                 }
-                float distance = Vector3.Dot(bounds.center - hit.point, normal);
-                var center = bounds.center - distance * normal;
-                int k = count * 3;
-                m_Contacts[k] = new Vector4(center.x, center.y, center.z, width);
-                m_Contacts[k + 1] = axis.normalized * Mathf.Max(0f, axis.magnitude - width);
-                m_Contacts[k + 1].w = Mathf.Clamp01(1f - height / width);
-                m_Contacts[k + 2] = new Vector4(normal.x, normal.y, normal.z, Mathf.Max(0f, distance - height) / width);
-                if (++count == kMaxContacts) break;
+                StoreContact(count++, hit, bounds.center, forward, width, height);
+                if (count == kMaxContacts) return count;
+            }
+            for (int i = 0; contactShadowSoles != null && i < contactShadowSoles.Length; i++)
+            {
+                var sole = contactShadowSoles[i];
+                if (!sole || !sole.gameObject.activeInHierarchy ||
+                    (meshShadowCasterLayers.value & (1 << sole.gameObject.layer)) == 0 ||
+                    System.Array.IndexOf(contactShadowSoles, sole, 0, i) >= 0)
+                    continue;
+
+                float width = sole.TransformVector(0.5f, 0f, 0f).magnitude;
+                var forward = sole.TransformVector(0f, 0f, 0.5f);
+                // Start above the sole so a small animation undershoot still finds the floor.
+                if (width < 1e-4f || forward.sqrMagnitude < 1e-8f ||
+                    !sole.gameObject.scene.GetPhysicsScene().Raycast(sole.position + Vector3.up * width,
+                        Vector3.down, out var hit, 4f * width, contactShadowLayers, QueryTriggerInteraction.Ignore))
+                    continue;
+                StoreContact(count++, hit, sole.position, forward, width, 0f);
+                if (count == kMaxContacts) break;
             }
 #endif
             return count;
         }
+
+#if ENABLE_PHYSICS
+        void StoreContact(int index, RaycastHit hit, Vector3 origin, Vector3 forward, float width, float height)
+        {
+            var normal = hit.normal;
+            var axis = Vector3.ProjectOnPlane(forward, normal);
+            float distance = Vector3.Dot(origin - hit.point, normal);
+            var center = origin - distance * normal;
+            int k = index * 3;
+            m_Contacts[k] = new Vector4(center.x, center.y, center.z, width);
+            m_Contacts[k + 1] = axis.normalized * Mathf.Max(0f, axis.magnitude - width);
+            m_Contacts[k + 1].w = Mathf.Clamp01(1f - height / width);
+            m_Contacts[k + 2] = new Vector4(normal.x, normal.y, normal.z, Mathf.Max(0f, distance - height) / width);
+        }
+#endif
 
         void SetCommonShadowParameters(CommandBuffer cmd, ShadowBackendMode backend, int res, bool hasDynamicLit, bool hasShadowCatcher)
         {

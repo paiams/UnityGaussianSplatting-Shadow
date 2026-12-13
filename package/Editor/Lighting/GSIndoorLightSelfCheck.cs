@@ -64,13 +64,44 @@ namespace GaussianSplatting.Editor
                 shadows.contactShadowCasters = new[] { mesh, mesh };
                 if (shadows.CollectContacts() != 1)
                     throw new InvalidOperationException("One supported mesh must produce one contact.");
+                var sole = new GameObject("Skinned sole").transform;
+                sole.SetParent(root.transform, false);
+                sole.localScale = new Vector3(0.11f, 1f, 0.25f);
+                sole.localPosition = new Vector3(0.2f, -0.01f, 0f);
+                shadows.contactShadowSoles = new[] { sole, null, sole };
+                if (shadows.CollectContacts() != 2)
+                    throw new InvalidOperationException("A slightly embedded sole must add one contact without a mesh.");
                 shadows.contactShadowLayers = 0;
                 if (shadows.CollectContacts() != 0)
                     throw new InvalidOperationException("Excluded floors must not receive contacts.");
                 shadows.contactShadowLayers = ~0;
                 caster.transform.position = Vector3.up;
+                if (shadows.CollectContacts() != 1)
+                    throw new InvalidOperationException("An airborne mesh must lose contact without affecting the sole.");
+                shadows.meshShadowCasterLayers = 0;
                 if (shadows.CollectContacts() != 0)
-                    throw new InvalidOperationException("An airborne mesh must lose contact.");
+                    throw new InvalidOperationException("Excluded soles must not cast contacts.");
+                shadows.meshShadowCasterLayers = ~0;
+                shadows.contactShadowCasters = null;
+                if (shadows.CollectContacts() != 1)
+                    throw new InvalidOperationException("A sole must work without a mesh list.");
+                sole.position = Vector3.up;
+                if (shadows.CollectContacts() != 0)
+                    throw new InvalidOperationException("An airborne sole must lose contact.");
+                sole.position = Vector3.zero;
+                sole.gameObject.SetActive(false);
+                if (shadows.CollectContacts() != 0)
+                    throw new InvalidOperationException("An inactive character must lose contact.");
+                shadows.contactShadowSoles = new Transform[5];
+                for (int i = 0; i < shadows.contactShadowSoles.Length; i++)
+                {
+                    var pad = new GameObject("Pad").transform;
+                    pad.SetParent(root.transform, false);
+                    pad.localScale = sole.localScale;
+                    shadows.contactShadowSoles[i] = pad;
+                }
+                if (shadows.CollectContacts() != 4)
+                    throw new InvalidOperationException("Soles must respect the shader's four-contact limit.");
             }
             finally
             {
