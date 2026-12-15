@@ -26,10 +26,10 @@ foreach ($name in $Projects) {
   $prevEap = $ErrorActionPreference
   $ErrorActionPreference = "Continue"
   try {
-    # Start-Process -Wait is required: powershell does not wait for GUI executables invoked with '&'.
+    # Pipe to Out-Null so PowerShell waits for the GUI executable and captures nothing on the console.
     $unityArgs = @("-batchmode", "-nographics", "-quit", "-projectPath", $projectPath, "-logFile", $logPath)
-    $proc = Start-Process -FilePath $UnityPath -ArgumentList $unityArgs -Wait -PassThru -NoNewWindow
-    $exitCode = $proc.ExitCode
+    & $UnityPath @unityArgs 2>&1 | Out-Null
+    $exitCode = $LASTEXITCODE
   } finally {
     $ErrorActionPreference = $prevEap
   }
