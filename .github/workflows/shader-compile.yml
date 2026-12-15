@@ -1,0 +1,22 @@
+name: QTSM Shader Compile Gate
+
+on:
+  push:
+    paths:
+      - 'package/Shaders/**'
+      - '.github/workflows/shader-compile.yml'
+      - 'tools/compile-qtsm-kernels.ps1'
+  pull_request:
+    paths:
+      - 'package/Shaders/**'
+      - '.github/workflows/shader-compile.yml'
+      - 'tools/compile-qtsm-kernels.ps1'
+
+jobs:
+  compile:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile QTSM kernels (FXC cs_5_0 + DXC cs_6_0)
+        shell: pwsh
+        run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools/compile-qtsm-kernels.ps1
