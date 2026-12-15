@@ -167,11 +167,22 @@ namespace GaussianSplatting.Runtime
             return m_SceneMeshRenderers;
         }
 
+        private static bool BoneListsEqual(Transform[] a, Transform[] b)
+        {
+            if (ReferenceEquals(a, b)) return true;
+            if (a == null || b == null || a.Length != b.Length) return false;
+            for (int i = 0; i < a.Length; ++i)
+                if (!ReferenceEquals(a[i], b[i])) return false;
+            return true;
+        }
+
         private int GetSkinnedPoseHash(SkinnedMeshRenderer skinned, Mesh mesh, out bool untrackedDynamic)
         {
-            // shortcut: same-mesh bone rebinds need MarkShadowsDirty until rebinds can be detected without allocations.
-            if (!m_SkinnedBones.TryGetValue(skinned, out var cached) || cached.Mesh != mesh)
-                m_SkinnedBones[skinned] = cached = (mesh, skinned.bones);
+            // SkinnedMeshRenderer.bones allocates a new array, so refresh it only in this per-frame hash path and
+            // replace the cached bind list when same-mesh bone rebinds change it.
+            Transform[] bones = skinned.bones;
+            if (!m_SkinnedBones.TryGetValue(skinned, out var cached) || cached.Mesh != mesh || !BoneListsEqual(cached.Bones, bones))
+                m_SkinnedBones[skinned] = cached = (mesh, bones);
 
             var poseHash = new System.HashCode();
             var rootBone = skinned.rootBone;

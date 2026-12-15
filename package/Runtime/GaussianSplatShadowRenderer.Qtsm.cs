@@ -35,6 +35,10 @@ namespace GaussianSplatting.Runtime
         GraphicsBuffer m_QtsmTileSplatIdsBuffer;
         GraphicsBuffer m_QtsmWideSplatIdsBuffer;
         GraphicsBuffer m_QtsmCountersBuffer;
+        static readonly int s_QtsmResetOverflowID = Shader.PropertyToID("_QtsmResetOverflow");
+        bool m_QtsmDispatched, m_QtsmOverflowReadbackPending, m_QtsmClearOverflowOnNextSlice;
+        uint m_LoggedQtsmOverflowMask;
+        int m_QtsmOverflowGeneration;
 
         ShadowBackendMode EffectiveShadowBackendMode
         {
@@ -139,6 +143,11 @@ namespace GaussianSplatting.Runtime
             m_QtsmWideSplatIdsBuffer = null;
             m_QtsmCountersBuffer?.Dispose();
             m_QtsmCountersBuffer = null;
+            m_QtsmDispatched = false;
+            m_QtsmClearOverflowOnNextSlice = false;
+            m_QtsmOverflowReadbackPending = false;
+            m_LoggedQtsmOverflowMask = 0u;
+            ++m_QtsmOverflowGeneration;
         }
 
         static void EnsureQtsmBuffer(ref GraphicsBuffer buffer, int count, int stride = sizeof(uint))
@@ -146,6 +155,42 @@ namespace GaussianSplatting.Runtime
             if (buffer != null && buffer.IsValid() && buffer.count == count) return;
             buffer?.Dispose();
             buffer = new GraphicsBuffer(GraphicsBuffer.Target.Structured, count, stride);
+        }
+
+        internal void PollQtsmOverflow()
+        {
+            if (!m_QtsmDispatched || m_QtsmOverflowReadbackPending) return;
+            if (m_QtsmCountersBuffer == null || !m_QtsmCountersBuffer.IsValid())
+            {
+                m_QtsmDispatched = false;
+                return;
+            }
+            m_QtsmDispatched = false;
+            m_QtsmOverflowReadbackPending = true;
+            m_QtsmClearOverflowOnNextSlice = true;
+            int generation = m_QtsmOverflowGeneration;
+            int perTileCap = EffectiveQtsmMaxSplatsPerTile;
+            AsyncGPUReadback.Request(m_QtsmCountersBuffer, request =>
+            {
+                if (generation != m_QtsmOverflowGeneration || this == null) return;
+                m_QtsmOverflowReadbackPending = false;
+                if (request.hasError) return;
+                var data = request.GetData<uint>();
+                if (data.Length < 4) return;
+                uint flags = data[3]; // projected count, tile references, wide count, overflow flags
+                uint newFlags = flags & ~m_LoggedQtsmOverflowMask;
+                if (newFlags != 0u)
+                {
+                    var message = "QTSM shadow overflow detected; shadows may be incomplete in dense areas.";
+                    if ((newFlags & 1u) != 0u) message += $"\n- per-tile splat cap exceeded ({perTileCap})";
+                    if ((newFlags & 2u) != 0u) message += $"\n- face reference cap exceeded ({kQtsmMaxFaceRefs})";
+                    if ((newFlags & 4u) != 0u) message += $"\n- wide-splat cap exceeded ({kQtsmMaxWideSplats})";
+                    if ((newFlags & 8u) != 0u) message += $"\n- projected splat cap exceeded ({m_TotalSplats})";
+                    Debug.LogWarning(message, this);
+                    m_LoggedQtsmOverflowMask |= newFlags;
+                }
+                if (flags == 0u) m_LoggedQtsmOverflowMask = 0u;
+            });
         }
 
         private bool BakeQuantileFaces(CommandBuffer cmd, bool hasMeshCasters)
@@ -271,6 +316,9 @@ namespace GaussianSplatting.Runtime
             cmd.SetComputeMatrixParam(cs, s_LightProjMatrixID, projection.RawProjection);
             cmd.SetComputeFloatParam(cs, s_LightNearPlaneID_Main, projection.Near);
             cmd.SetComputeFloatParam(cs, s_LightFarPlaneID_Main, projection.Far);
+            cmd.SetComputeIntParam(cs, s_QtsmResetOverflowID, m_QtsmClearOverflowOnNextSlice ? 1 : 0);
+            m_QtsmClearOverflowOnNextSlice = false;
+            m_QtsmDispatched = true;
             cmd.DispatchCompute(cs, m_QtsmClearFaceKernel, blocks, 1, 1);
             int offset = 0;
             foreach (var gs in m_SplatRenderersScratch)

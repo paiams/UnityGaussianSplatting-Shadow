@@ -588,6 +588,7 @@ namespace GaussianSplatting.Runtime
         internal bool EnsureAndBakeShadowMap(CommandBuffer cmd, bool drawMeshCasters, bool restoreInvertCulling,
             System.Action beforeBake = null, System.Action afterBake = null, Camera referenceCamera = null)
         {
+            PollQtsmOverflow();
             if (IsMultiLightActive)
                 return EnsureAndBakeMultiLight(cmd, drawMeshCasters, restoreInvertCulling, beforeBake, afterBake, referenceCamera);
             if (m_BakedMultiLight)
