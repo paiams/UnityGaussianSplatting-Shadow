@@ -109,6 +109,23 @@ namespace GaussianSplatting.Runtime
 
             resourcesFound = shaderSplats != null && shaderComposite != null && shaderDebugPoints != null &&
                              csUtilities != null && SystemInfo.supportsComputeShaders;
+
+            if (shaderSplats == null || shaderComposite == null || shaderDebugPoints == null || csUtilities == null ||
+                csShadowUtilities == null || csQuantileShadow == null || shaderShadowCasterSplat == null ||
+                shaderShadowCasterMesh == null || shaderDeferredShadow == null)
+            {
+                var missing = new System.Text.StringBuilder();
+                if (shaderSplats == null) missing.AppendLine("shaderSplats (Resources/GaussianSplats)");
+                if (shaderComposite == null) missing.AppendLine("shaderComposite (Resources/GaussianComposite)");
+                if (shaderDebugPoints == null) missing.AppendLine("shaderDebugPoints (Resources/GaussianDebugRenderPoints)");
+                if (csUtilities == null) missing.AppendLine("csUtilities (Resources/GaussianSplatUtilities)");
+                if (csShadowUtilities == null) missing.AppendLine("csShadowUtilities (Resources/GaussianShadowUtilities)");
+                if (csQuantileShadow == null) missing.AppendLine("csQuantileShadow (Resources/GaussianQuantileShadow)");
+                if (shaderShadowCasterSplat == null) missing.AppendLine("shaderShadowCasterSplat (Resources/ShadowCasterSplat)");
+                if (shaderShadowCasterMesh == null) missing.AppendLine("shaderShadowCasterMesh (Resources/ShadowCasterMesh)");
+                if (shaderDeferredShadow == null) missing.AppendLine("shaderDeferredShadow (Resources/GaussianDeferredShadow)");
+                Debug.LogError("GaussianSplatRenderingOptions: missing required resources:\n" + missing.ToString().TrimEnd());
+            }
         }
 
         void OnDestroy()

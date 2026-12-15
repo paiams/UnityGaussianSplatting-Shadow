@@ -9,8 +9,16 @@ using Unity.Profiling.LowLevel;
 using UnityEngine;
 using UnityEngine.Experimental.Rendering;
 using UnityEngine.Rendering;
+#if ENABLE_VR && ENABLE_VR_MODULE
 using UnityEngine.XR;
+#endif
 using SplatProps = GaussianSplatting.Runtime.GaussianSplatRenderer.Props;
+
+#if UNITY_EDITOR
+using Unity.Mathematics;
+
+[assembly: System.Runtime.CompilerServices.InternalsVisibleTo("GaussianSplattingEditor")]
+#endif
 
 namespace GaussianSplatting.Runtime
 {
@@ -182,6 +190,8 @@ namespace GaussianSplatting.Runtime
         internal void SetShadowDisabledGlobals(CommandBuffer cmd)
         {
             cmd.SetGlobalInteger(GaussianSplatRenderer.Props.ShadowEnabled, 0);
+            cmd.SetGlobalInteger(GaussianSplatRenderer.Props.MultiLightMode, 0);
+            cmd.SetGlobalInteger(GaussianSplatRenderer.Props.MultiLightCount, 0);
             cmd.SetGlobalInteger(GaussianSplatRenderer.Props.UseGBufferDepth, 0);
             cmd.SetGlobalInteger(GaussianSplatRenderer.Props.SplatAlreadyLit, 0);
             SetActiveShadowCubemap(null);
@@ -514,8 +524,9 @@ namespace GaussianSplatting.Runtime
             var mpb = m_DrawProperties;
             mpb.Clear();
             mpb.SetVector(GaussianSplatRenderer.Props.SplatScreenSize, new Vector4(width, height, 0, 0));
-            mpb.SetBuffer(GaussianSplatRenderer.Props.SplatViewData, m_GpuView);
-            mpb.SetBuffer(GaussianSplatRenderer.Props.OrderBuffer, m_GpuSortKeys);
+            // Vulkan can skip the first draw if these buffers are only on the property block.
+            m_MatSplats.SetBuffer(GaussianSplatRenderer.Props.SplatViewData, m_GpuView);
+            m_MatSplats.SetBuffer(GaussianSplatRenderer.Props.OrderBuffer, m_GpuSortKeys);
             mpb.SetConstantBuffer(GaussianSplatRenderer.Props.SplatGlobalUniforms, m_GlobalUniforms, 0, m_GlobalUniforms.stride);
             cmb.BeginSample(s_ProfDraw);
             cmb.DrawProcedural(m_QuadIndexBuffer, Matrix4x4.identity, m_MatSplats, 0, MeshTopology.Triangles, 6, m_SplatCount, mpb);
@@ -542,13 +553,145 @@ namespace GaussianSplatting.Runtime
         {
             Matrix4x4 gpuProjection = projection ?? GL.GetGPUProjectionMatrix(cam.projectionMatrix, true);
             Matrix4x4 viewMatrix = view ?? cam.worldToCameraMatrix;
-            width = width > 0 ? width : (XRSettings.eyeTextureWidth != 0 ? XRSettings.eyeTextureWidth : cam.pixelWidth);
-            height = height > 0 ? height : (XRSettings.eyeTextureHeight != 0 ? XRSettings.eyeTextureHeight : cam.pixelHeight);
+#if ENABLE_VR && ENABLE_VR_MODULE
+            if (width <= 0) width = XRSettings.eyeTextureWidth;
+            if (height <= 0) height = XRSettings.eyeTextureHeight;
+#endif
+            if (width <= 0) width = cam.pixelWidth;
+            if (height <= 0) height = cam.pixelHeight;
             CacheViewDataForAllSplats(cam, cmb, gpuProjection, viewMatrix, width, height);
             SortAllSplats(cam, cmb);
             RenderAllSplats(cam, cmb, gpuProjection, viewMatrix, width, height);
             return m_MatComposite;
         }
+
+#if UNITY_EDITOR
+        // Capture owns its compute bindings, sort scratch, and material independently of live camera draws.
+        internal sealed class EditorCaptureBuffers : IDisposable
+        {
+            internal readonly CommandBuffer Commands = new() { name = "GS Extraction" };
+            internal ComputeShader Utilities;
+            internal Material Material;
+            internal GraphicsBuffer View, Distances, Keys, Indices, Uniforms;
+            internal GpuSorting Sorter;
+            internal GpuSorting.SupportResources SortScratch;
+            internal readonly MaterialPropertyBlock DrawProperties = new();
+            internal readonly int Count;
+
+            internal EditorCaptureBuffers(int count)
+            {
+                Count = count;
+                try
+                {
+                    var options = GaussianSplatRenderingOptions.instance;
+                    if (!options.resourcesFound || !options.shaderSplats.isSupported)
+                        throw new InvalidOperationException("Gaussian splat rendering is unavailable on this graphics device.");
+                    if (count <= 0 || count > 65535 * 3840 || (long)count * kGpuViewDataSize > SystemInfo.maxGraphicsBufferSize)
+                        throw new InvalidOperationException($"Cannot allocate sorted capture buffers for {count:N0} splats.");
+
+                    Utilities = UnityEngine.Object.Instantiate(options.csUtilities);
+                    Sorter = new GpuSorting(Utilities);
+                    if (!Sorter.Valid)
+                        throw new InvalidOperationException("Sorted Gaussian splat rendering is unavailable on this graphics device.");
+                    Material = new Material(options.shaderSplats) { name = "GS Extraction Splats" };
+                    Material.SetInt(SplatProps.SrcBlend, (int)BlendMode.OneMinusDstAlpha);
+                    Material.SetInt(SplatProps.DstBlend, (int)BlendMode.One);
+                    Material.SetInt(SplatProps.ZWrite, 0);
+                    View = new GraphicsBuffer(GraphicsBuffer.Target.Structured, count, kGpuViewDataSize);
+                    Distances = new GraphicsBuffer(GraphicsBuffer.Target.Structured, count, sizeof(uint));
+                    Keys = new GraphicsBuffer(GraphicsBuffer.Target.Structured, count, sizeof(uint));
+                    SortScratch = GpuSorting.SupportResources.Load((uint)count);
+                    Indices = new GraphicsBuffer(GraphicsBuffer.Target.Index, 6, sizeof(ushort));
+                    Indices.SetData(new ushort[] { 0, 1, 2, 1, 3, 2 });
+                    Uniforms = new GraphicsBuffer(GraphicsBuffer.Target.Constant, 1, UnsafeUtility.SizeOf<SplatGlobalUniforms>());
+                    Uniforms.SetData(new[] { new SplatGlobalUniforms { transparencyMode = (uint)TransparencyMode.SortedBlended } });
+
+                    Material.SetBuffer(SplatProps.SplatViewData, View);
+                    Material.SetBuffer(SplatProps.OrderBuffer, Keys);
+                    DrawProperties.SetConstantBuffer(SplatProps.SplatGlobalUniforms, Uniforms, 0, Uniforms.stride);
+                }
+                catch
+                {
+                    Dispose();
+                    throw;
+                }
+            }
+
+            public void Dispose()
+            {
+                Commands.Dispose();
+                View?.Dispose();
+                Distances?.Dispose();
+                Keys?.Dispose();
+                SortScratch.Dispose();
+                Indices?.Dispose();
+                Uniforms?.Dispose();
+                UnityEngine.Object.DestroyImmediate(Material);
+                UnityEngine.Object.DestroyImmediate(Utilities);
+            }
+        }
+
+        internal static void CaptureEditorView(IReadOnlyList<GaussianSplatRenderer> sources, EditorCaptureBuffers buffers,
+            RenderTexture target, Matrix4x4 viewMatrix, Matrix4x4 projMatrix, int width, int height)
+        {
+            var cmd = buffers.Commands;
+            cmd.Clear();
+            var projection = GL.GetGPUProjectionMatrix(projMatrix, true);
+            int offset = 0;
+            foreach (var source in sources)
+            {
+                source.CalcViewData(cmd, buffers.Utilities, false, buffers.View, buffers.Distances, buffers.Keys,
+                    offset, true, projection, viewMatrix, width, height);
+                offset += source.splatCount;
+            }
+            buffers.Sorter.Dispatch(cmd, new GpuSorting.Args
+            {
+                count = (uint)buffers.Count,
+                inputKeys = buffers.Distances,
+                inputValues = buffers.Keys,
+                resources = buffers.SortScratch
+            });
+
+            const string softDepth = "GS_SOFT_DEPTH_TEST";
+            const string depthGBuffer = "GS_WRITE_DEPTH_GBUFFER";
+            bool hadSoftDepth = Shader.IsKeywordEnabled(softDepth);
+            bool hadDepthGBuffer = Shader.IsKeywordEnabled(depthGBuffer);
+            int shadow = Shader.GetGlobalInteger(SplatProps.ShadowEnabled);
+            int useGBuffer = Shader.GetGlobalInteger(SplatProps.UseGBufferDepth);
+            int alreadyLit = Shader.GetGlobalInteger(SplatProps.SplatAlreadyLit);
+
+            cmd.SetGlobalInteger(SplatProps.ShadowEnabled, 0);
+            cmd.SetGlobalInteger(SplatProps.UseGBufferDepth, 0);
+            cmd.SetGlobalInteger(SplatProps.SplatAlreadyLit, 0);
+            cmd.DisableShaderKeyword(softDepth);
+            cmd.DisableShaderKeyword(depthGBuffer);
+            cmd.SetRenderTarget(target);
+            cmd.SetViewport(new Rect(0, 0, width, height));
+            cmd.ClearRenderTarget(false, true, Color.clear);
+            var mpb = buffers.DrawProperties;
+            mpb.SetVector(SplatProps.SplatScreenSize, new Vector4(width, height, 0, 0));
+            mpb.SetVector(SplatProps.CameraTargetTextureTexelSize, new Vector4(1f / width, 1f / height, width, height));
+            cmd.DrawProcedural(buffers.Indices, Matrix4x4.identity, buffers.Material, 0,
+                MeshTopology.Triangles, 6, buffers.Count, mpb);
+
+            var previousTarget = RenderTexture.active;
+            try
+            {
+                Graphics.ExecuteCommandBuffer(cmd);
+            }
+            finally
+            {
+                RenderTexture.active = previousTarget;
+                Shader.SetGlobalInteger(SplatProps.ShadowEnabled, shadow);
+                Shader.SetGlobalInteger(SplatProps.UseGBufferDepth, useGBuffer);
+                Shader.SetGlobalInteger(SplatProps.SplatAlreadyLit, alreadyLit);
+                if (hadSoftDepth) Shader.EnableKeyword(softDepth);
+                else Shader.DisableKeyword(softDepth);
+                if (hadDepthGBuffer) Shader.EnableKeyword(depthGBuffer);
+                else Shader.DisableKeyword(depthGBuffer);
+            }
+        }
+#endif
 
         internal GraphicsBuffer GetOrCreateQuadIndexBuffer()
         {
@@ -622,17 +765,12 @@ namespace GaussianSplatting.Runtime
             var projection = cam.projectionMatrix;
             var gpuProjection = GL.GetGPUProjectionMatrix(projection, true);
             bool deferred = shadow && shadow.HasValidDeferredShadowSetup &&
-                shadow.EnsureAndBakeShadowMap(cmd, true, view.determinant > 0f, afterBake: () =>
+                shadow.BakeBindAndApplyShadowMap(cmd, true, view.determinant > 0f, false, afterBake: () =>
                 {
                     if (shadow.enableMeshShadowCasting)
                         cmd.SetViewProjectionMatrices(view, projection);
-                });
-            if (deferred)
-            {
-                shadow.BindShadowMaps(cmd);
-                shadow.SetGlobalShadowParameters(cmd);
-            }
-            else
+                }, referenceCamera: cam);
+            if (!deferred)
                 SetShadowDisabledGlobals(cmd);
 
             bool msaa = cam.targetTexture ? cam.targetTexture.antiAliasing > 1 :
@@ -710,11 +848,12 @@ namespace GaussianSplatting.Runtime
             bool maskOk = false;
             if (deferred)
             {
-                cmd.GetTemporaryRT(s_ShadowMaskRT, maskSize.x, maskSize.y, 0, FilterMode.Point, GraphicsFormat.R16_SFloat);
+                var maskFormat = shadow.ShadowMaskFormat;
+                cmd.GetTemporaryRT(s_ShadowMaskRT, maskSize.x, maskSize.y, 0, FilterMode.Point, maskFormat);
                 if (denoise)
-                    cmd.GetTemporaryRT(s_ShadowMaskTempRT, maskSize.x, maskSize.y, 0, FilterMode.Point, GraphicsFormat.R16_SFloat);
+                    cmd.GetTemporaryRT(s_ShadowMaskTempRT, maskSize.x, maskSize.y, 0, FilterMode.Point, maskFormat);
                 if (halfRes)
-                    cmd.GetTemporaryRT(s_FullResShadowMaskRT, size.x, size.y, 0, FilterMode.Point, GraphicsFormat.R16_SFloat);
+                    cmd.GetTemporaryRT(s_FullResShadowMaskRT, size.x, size.y, 0, FilterMode.Point, maskFormat);
                 maskOk = shadow.DispatchDeferredShadowMask(cmd, cam, view, gpuProjection, splatDepthRT, s_ShadowMaskRT,
                     denoise ? s_ShadowMaskTempRT : s_ShadowMaskRT, halfRes ? s_FullResShadowMaskRT : s_ShadowMaskRT,
                     Vector2.one, size, Vector2.one, maskSize);
@@ -830,6 +969,8 @@ namespace GaussianSplatting.Runtime
             public static readonly int ShadowCubemap = Shader.PropertyToID("_ShadowCubemap");
             public static readonly int SplatOnlyShadowCubemap = Shader.PropertyToID("_SplatOnlyShadowCubemap");
             public static readonly int ShadowEnabled = Shader.PropertyToID("_ShadowEnabled");
+            public static readonly int MultiLightMode = Shader.PropertyToID("_GSMultiLightMode");
+            public static readonly int MultiLightCount = Shader.PropertyToID("_GSMultiLightCount");
             public static readonly int GaussianDepthRT = Shader.PropertyToID("_GaussianDepthRT");
             public static readonly int UseGBufferDepth = Shader.PropertyToID("_GSUseGBufferDepth");
             public static readonly int CameraDepthTexture = Shader.PropertyToID("_GSCameraDepthTexture");
@@ -878,6 +1019,73 @@ namespace GaussianSplatting.Runtime
 
         public int splatCount => m_SplatCount;
 
+#if UNITY_EDITOR
+        internal int EditorSourceRevision { get; private set; }
+
+        internal void EditorReadSplats(int revision, float minOpacity, Action<Vector3, Color, float, float> visit) =>
+            EditorReadSplats(revision, minOpacity, (position, color, opacity, radius, _) =>
+                visit(position, color, opacity, radius), includeSH: false);
+
+        internal void EditorReadSplats(int revision, float minOpacity, Action<Vector3, Color, float, float, float> visit,
+            bool includeSH = true)
+        {
+            const int chunkSize = 65536;
+            int count = m_SplatCount;
+            int capacity = Mathf.Min(count, chunkSize);
+            var positions = new uint[capacity * 3];
+            var geometry = new uint[capacity * 3];
+            var colors = new uint[capacity];
+            // Raw buffer readback uses uint words and the packed half range starts each aligned record.
+            int shStrideBytes = GaussianUtils.GetSHDataSize(m_SHCoefficients);
+            int shStrideWords = shStrideBytes / sizeof(uint);
+            bool readSH = includeSH && shStrideBytes > 0 && shStrideBytes % sizeof(uint) == 0 &&
+                m_GpuSHData != null && m_GpuSHData.IsValid() && m_GpuSHData.count >= (long)count * shStrideWords;
+            var shData = readSH ? new uint[capacity * shStrideWords] : null;
+            var localToWorld = transform.localToWorldMatrix;
+            var worldScale = transform.lossyScale;
+            float radiusScale = Mathf.Max(Mathf.Abs(worldScale.x), Mathf.Max(Mathf.Abs(worldScale.y), Mathf.Abs(worldScale.z)))
+                * Mathf.Abs(m_SplatScale);
+            for (int start = 0; start < count; start += chunkSize)
+            {
+                if (EditorSourceRevision != revision)
+                    throw new InvalidOperationException($"Gaussian splat source '{name}' changed during extraction.");
+
+                int length = Mathf.Min(chunkSize, count - start);
+                m_GpuPosData.GetData(positions, 0, start * 3, length * 3);
+                m_GpuOtherData.GetData(geometry, 0, start * 3, length * 3);
+                m_GpuColorData.GetData(colors, 0, start, length);
+                if (shData != null)
+                    m_GpuSHData.GetData(shData, 0, start * shStrideWords, length * shStrideWords);
+                for (int i = 0; i < length; ++i)
+                {
+                    int word = 3 * i;
+                    uint scaleZOpacity = geometry[word + 2];
+                    float opacity = math.f16tof32(scaleZOpacity >> 16);
+                    if (!(opacity >= minOpacity))
+                        continue;
+
+                    uint scaleXY = geometry[word + 1];
+                    float scaleX = math.f16tof32(scaleXY & 0xffff);
+                    float scaleY = math.f16tof32(scaleXY >> 16);
+                    float scaleZ = math.f16tof32(scaleZOpacity & 0xffff);
+                    float radius = Mathf.Max(scaleX, Mathf.Max(scaleY, scaleZ)) * radiusScale;
+                    var localPosition = new Vector3(math.asfloat(positions[word]),
+                        math.asfloat(positions[word + 1]), math.asfloat(positions[word + 2]));
+
+                    // Match LoadSplatColor: RGB10E2 contains the precomputed SH0 color.
+                    uint packed = colors[i];
+                    float step = math.asfloat(((packed >> 30) + 116u) << 23);
+                    float LinearChannel(uint bits) => Mathf.GammaToLinearSpace(Mathf.Max(0f, (bits & 1023u) * step - 0.3125f));
+                    var color = new Color(LinearChannel(packed), LinearChannel(packed >> 10), LinearChannel(packed >> 20));
+                    float shRange = shData != null ? math.f16tof32(shData[i * shStrideWords] & 0xffffu) : 0f;
+                    visit(localToWorld.MultiplyPoint3x4(localPosition), color, opacity, radius, shRange);
+                }
+            }
+            if (EditorSourceRevision != revision)
+                throw new InvalidOperationException($"Gaussian splat source '{name}' changed during extraction.");
+        }
+#endif
+
         const int kKernelCalcViewData = 0;
 
         public bool HasValidRenderResources => resourcesAreSetUp;
@@ -900,6 +1108,9 @@ namespace GaussianSplatting.Runtime
             m_GpuOtherData = Upload(data.geometry, "GaussianOtherData");
             m_GpuColorData = Upload(data.colors, "GaussianColorData");
             m_GpuSHData = Upload(data.sh, "GaussianSHData");
+#if UNITY_EDITOR
+            ++EditorSourceRevision;
+#endif
             EnsureRegistered();
             GaussianSplatRenderSystem.instance.InvalidateTemporalHistory();
         }
@@ -973,9 +1184,8 @@ namespace GaussianSplatting.Runtime
             cmd.SetComputeIntParam(cs, Props.SplatCount, m_SplatCount);
         }
 
-        void SetDataOnCS(CommandBuffer cmb)
+        void SetDataOnCS(CommandBuffer cmb, ComputeShader cs)
         {
-            ComputeShader cs = GaussianSplatRenderingOptions.instance.csUtilities;
             int kernelIndex = kKernelCalcViewData;
             cmb.SetComputeBufferParam(cs, kernelIndex, Props.SplatPos, m_GpuPosData);
             cmb.SetComputeBufferParam(cs, kernelIndex, Props.SplatOther, m_GpuOtherData);
@@ -1003,6 +1213,9 @@ namespace GaussianSplatting.Runtime
 
         void DisposeResources()
         {
+#if UNITY_EDITOR
+            ++EditorSourceRevision;
+#endif
             DisposeBuffer(ref m_GpuColorData);
 
             DisposeBuffer(ref m_GpuPosData);
@@ -1027,6 +1240,15 @@ namespace GaussianSplatting.Runtime
             if (cam.cameraType == CameraType.Preview)
                 return;
 
+            var options = GaussianSplatRenderingOptions.instance;
+            CalcViewData(cmb, options.csUtilities, options.m_SHOnly, view, distances, indices, offset, writeSortKeys,
+                projection, matView, width, height);
+        }
+
+        internal void CalcViewData(CommandBuffer cmb, ComputeShader cs, bool shOnly, GraphicsBuffer view,
+            GraphicsBuffer distances, GraphicsBuffer indices, int offset, bool writeSortKeys, Matrix4x4 projection,
+            Matrix4x4 matView, int width, int height)
+        {
             var tr = transform;
 
             Matrix4x4 matO2W = tr.localToWorldMatrix;
@@ -1035,10 +1257,7 @@ namespace GaussianSplatting.Runtime
             Vector4 camPos = matView.inverse.GetColumn(3);
 
             // calculate view dependent data for each splat
-            SetDataOnCS(cmb);
-
-            GaussianSplatRenderingOptions options = GaussianSplatRenderingOptions.instance;
-            ComputeShader cs = options.csUtilities;
+            SetDataOnCS(cmb, cs);
             cmb.SetComputeBufferParam(cs, kKernelCalcViewData, Props.SplatViewData, view);
             cmb.SetComputeBufferParam(cs, kKernelCalcViewData, Props.SplatSortDistances, distances);
             cmb.SetComputeBufferParam(cs, kKernelCalcViewData, Props.SplatSortKeys, indices);
@@ -1055,7 +1274,7 @@ namespace GaussianSplatting.Runtime
             cmb.SetComputeFloatParam(cs, Props.SplatScale, m_SplatScale);
             cmb.SetComputeFloatParam(cs, Props.SplatOpacityScale, m_OpacityScale);
             cmb.SetComputeIntParam(cs, Props.SHOrder, m_SHOrder);
-            cmb.SetComputeIntParam(cs, Props.SHOnly, options.m_SHOnly ? 1 : 0);
+            cmb.SetComputeIntParam(cs, Props.SHOnly, shOnly ? 1 : 0);
 
             cs.GetKernelThreadGroupSizes(kKernelCalcViewData, out uint gsX, out _, out _);
             cmb.DispatchCompute(cs, kKernelCalcViewData, (m_SplatCount + (int)gsX - 1)/(int)gsX, 1, 1);

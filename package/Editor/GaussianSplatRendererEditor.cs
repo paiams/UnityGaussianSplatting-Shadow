@@ -45,7 +45,7 @@ namespace GaussianSplatting.Editor
             GUILayout.Label("Source File", EditorStyles.boldLabel);
             Rect rect = EditorGUILayout.GetControlRect();
             EditorGUI.showMixedValue = source.hasMultipleDifferentValues;
-            string path = m_FilePicker.PathFieldGUI(rect, new GUIContent("PLY / SPZ"), sourcePath);
+            string path = m_FilePicker.PathFieldGUI(rect, new GUIContent("PLY / SPZ / glTF / GLB / SOG"), sourcePath);
             EditorGUI.showMixedValue = false;
             if (path != sourcePath)
             {
@@ -97,6 +97,7 @@ namespace GaussianSplatting.Editor
                     int coefficients = (gs.sourceSHDegree + 1) * (gs.sourceSHDegree + 1) - 1;
                     int stride = 28 + GaussianUtils.GetSHDataSize(coefficients);
                     EditorGUILayout.LabelField("Splat Data", $"{stride} bytes/splat ({(long)stride * gs.splatCount / (1024.0 * 1024):N1} MiB)");
+                    if (GUILayout.Button("Extract Lights & Probes...")) GSLightExtractorWindow.Open(gs);
                 }
             }
             // Keep requesting a repaint until the completed state has replaced "Loading...".

@@ -65,7 +65,7 @@ namespace GaussianSplatting.Editor.Utils
             if (string.IsNullOrWhiteSpace(file) || !File.Exists(file))
                 return false;
             string extension = Path.GetExtension(file).ToLowerInvariant();
-            if (extension != ".ply" && extension != ".spz")
+            if (extension != ".ply" && extension != ".spz" && extension != ".gltf" && extension != ".glb" && extension != ".sog")
                 return false;
             string full = Path.GetFullPath(file);
             source = GaussianSplatPaths.ToForwardSlashes(Path.GetRelativePath(Application.streamingAssetsPath, full));
@@ -96,7 +96,7 @@ namespace GaussianSplatting.Editor.Utils
                 }
                 catch (ArgumentException) { } // browse from StreamingAssets if the current text is invalid
             }
-            string file = EditorUtility.OpenFilePanelWithFilters("Select splat file", directory, new[] { "Gaussian splats", "ply,spz" });
+            string file = EditorUtility.OpenFilePanelWithFilters("Select splat file", directory, new[] { "Gaussian splats", "ply,spz,gltf,glb,sog" });
             if (string.IsNullOrEmpty(file))
                 return null;
             if (TrySourcePath(file, out string relative))
@@ -104,7 +104,7 @@ namespace GaussianSplatting.Editor.Utils
                 RememberPath(relative);
                 return relative;
             }
-            EditorUtility.DisplayDialog("Choose a splat file", "Choose a PLY/SPZ file", "OK");
+            EditorUtility.DisplayDialog("Choose a splat file", "Choose a PLY/SPZ/glTF/GLB/SOG file", "OK");
             return null;
         }
 
@@ -129,7 +129,7 @@ namespace GaussianSplatting.Editor.Utils
                 }
                 catch (ArgumentException) { } // inspector displays invalid/missing path messages
             }
-            if (GUI.Button(browse, EditorGUIUtility.IconContent("Folder Icon", "|Choose a PLY/SPZ file"), EditorStyles.miniButton))
+            if (GUI.Button(browse, EditorGUIUtility.IconContent("Folder Icon", "|Choose a PLY/SPZ/glTF/GLB/SOG file"), EditorStyles.miniButton))
             {
                 string selected = Browse(value);
                 if (selected != null)
