@@ -45,7 +45,7 @@ namespace GaussianSplatting.Editor
             GUILayout.Label("Source File", EditorStyles.boldLabel);
             Rect rect = EditorGUILayout.GetControlRect();
             EditorGUI.showMixedValue = source.hasMultipleDifferentValues;
-            string path = m_FilePicker.PathFieldGUI(rect, new GUIContent("PLY / SPZ"), sourcePath);
+            string path = m_FilePicker.PathFieldGUI(rect, new GUIContent("PLY / SPZ / glTF / GLB / SOG"), sourcePath);
             EditorGUI.showMixedValue = false;
             if (path != sourcePath)
             {
