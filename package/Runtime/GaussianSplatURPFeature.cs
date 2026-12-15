@@ -100,19 +100,14 @@ namespace GaussianSplatting.Runtime
                         var cmd = CommandBufferHelpers.GetNativeCommandBuffer(context.cmd);
                         using var _ = new ProfilingScope(cmd, s_ShadowProfilingSampler);
                         var shadow = data.ShadowRenderer;
-                        bool valid = shadow.EnsureAndBakeShadowMap(cmd, true, data.RestoreInvertCulling,
+                        bool valid = shadow.BakeBindAndApplyShadowMap(cmd, true, data.RestoreInvertCulling, false,
                             () => data.CameraData.xr.StopSinglePass(cmd), () =>
                             {
                                 if (shadow.enableMeshShadowCasting)
                                     cmd.SetViewProjectionMatrices(data.CameraData.GetViewMatrix(0), data.CameraData.GetProjectionMatrix(0));
                                 data.CameraData.xr.StartSinglePass(cmd);
                             }, referenceCamera: data.CameraData.camera);
-                        if (valid)
-                        {
-                            shadow.BindShadowMaps(cmd);
-                            shadow.SetGlobalShadowParameters(cmd);
-                        }
-                        else GaussianSplatRenderSystem.instance.SetShadowDisabledGlobals(cmd);
+                        if (!valid) GaussianSplatRenderSystem.instance.SetShadowDisabledGlobals(cmd);
                     });
                 }
 

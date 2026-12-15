@@ -67,7 +67,16 @@ Same scene (`1920×1080`, RTX 3080, D3D12, 447,294 splats, bidirectional mesh sh
 | **HDRP 17** | `17.97 ms` (`55.7 FPS`) | `26.42 ms` (`37.8 FPS`) | `25.24 ms` (`39.6 FPS`) |
 
 - **Render Pipelines:** Compute Tile QTSM multi-light shadows, including bidirectional mesh shadows, are supported in **URP 17**, **HDRP 17**, and the **Built-in Render Pipeline (BiRP)** on Unity `6000.0.81f1`. BiRP was verified on Direct3D 12. **HDRP 14** is also supported.
+- **Unity version:** `package/package.json` keeps the upstream `2022.3` minimum; the fork's shadow pipeline is verified on Unity `6000.0.81f1` (URP 17 / HDRP 14+ require Unity 6).
 - **Graphics APIs:** Verified end-to-end on **Direct3D 12** and **Vulkan** with identical visual output and zero tile overflow. Although [GaussianQuantileShadow.compute](./package/Shaders/Resources/GaussianQuantileShadow.compute) is wave-free Shader Model 5.0, upstream v2.0.0 splat rendering (`GaussianSplatUtilities.compute` / `DeviceRadixSort.hlsl`) requires SM 6.0 wave operations (`wavebasic` / `waveballot`), so full splat rendering requires **D3D12, Vulkan, or Metal** (Direct3D 11 and OpenGL Core do not render splats).
+
+### Shadow Resource Budget
+
+[Shadow Resource Budget & Benchmark Methodology](./docs/shadow-resource-budget.md) gives GPU memory estimates calculated from the source code, not measured. It also lists source references and the protocol for future multi-light benchmarks.
+
+- **Buffers (estimated):** Sorted rendering uses about `116 B` per splat. An active QTSM bake adds about `100 B` per shadow caster plus about `8 MiB` of fixed tile buffers. At 447,294 splats, that is about `49.6 MiB` without QTSM and `100.5 MiB` with QTSM. At 16M splats, it is about `1,774 MiB` and `3,308 MiB`. Textures are not included.
+- **QTSM textures (estimated):** The single point-light setup at 1024 uses about `120–128 MiB`. Up to 6 published slices use 1024, and more than 6 use 512 (`RGBAHalf`) or 256 (`RGBAFloat`). With the full multi-light set, QTSM textures use about `114–116 MiB` at 512 and `52.5–53 MiB` at 256. QTSM shadows support at most 16,776,960 splats in total.
+- **Multi-light:** Multi-light performance has **not been measured yet**. The tables above use a single point light. The measured `149.5 MB` Shadow RT figure has no published breakdown.
 
 ---
 
