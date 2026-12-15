@@ -70,6 +70,14 @@
 - **Unity 버전:** `package/package.json`은 업스트림의 `2022.3` 최소 버전을 유지합니다. 이 포크의 그림자 파이프라인은 Unity `6000.0.81f1`에서 검증했으며 URP 17 / HDRP 14 이상은 Unity 6가 필요합니다.
 - **그래픽스 API:** **Direct3D 12**와 **Vulkan**에서 동일한 렌더링 품질과 타일 오버플로 `0`을 검증했습니다. [GaussianQuantileShadow.compute](./package/Shaders/Resources/GaussianQuantileShadow.compute) 자체는 웨이브 연산 없는 Shader Model 5.0이지만, 업스트림 v2.0.0 스플랫 렌더러(`GaussianSplatUtilities.compute` / `DeviceRadixSort.hlsl`)가 SM 6.0 웨이브 연산(`wavebasic` / `waveballot`)을 요구하므로 전체 스플랫 렌더링에는 **D3D12, Vulkan 또는 Metal**이 필요합니다 (Direct3D 11 및 OpenGL Core에서는 스플랫이 출력되지 않습니다).
 
+### 그림자 리소스 예산
+
+[그림자 리소스 예산 및 벤치마크 방법](./docs/shadow-resource-budget.md) 문서(영문)에는 소스 코드로 계산한 GPU 메모리 추정치가 있습니다. 실측값은 아닙니다. 소스 위치와 앞으로 다중 광원 벤치마크를 측정할 방법도 정리했습니다.
+
+- **버퍼(추정):** Sorted 렌더링은 스플랫당 약 `116 B`를 씁니다. QTSM 베이크 중에는 그림자를 드리우는 스플랫당 약 `100 B`와 고정 타일 버퍼 약 `8 MiB`가 더 필요합니다. 447,294 스플랫에서는 QTSM 없이 약 `49.6 MiB`, QTSM 포함 약 `100.5 MiB`입니다. 1,600만 스플랫에서는 각각 약 `1,774 MiB`와 `3,308 MiB`입니다. 텍스처는 포함하지 않았습니다.
+- **QTSM 텍스처(추정):** 점 광원 하나를 1024로 쓰면 약 `120–128 MiB`입니다. 게시 슬라이스가 6개 이하면 1024를 쓰고, 6개를 넘으면 512(`RGBAHalf`) 또는 256(`RGBAFloat`)으로 낮춥니다. 다중 광원 최대 구성의 QTSM 텍스처는 512에서 약 `114–116 MiB`, 256에서 약 `52.5–53 MiB`입니다. QTSM 그림자는 전체 스플랫 16,776,960개까지 지원합니다.
+- **다중 광원:** 다중 광원 성능은 **아직 측정하지 않았습니다**. 위 표는 점 광원 하나를 기준으로 측정했습니다. 실측값 `149.5 MB` Shadow RT의 세부 내역은 공개되지 않았습니다.
+
 ---
 
 ## 빠른 시작
