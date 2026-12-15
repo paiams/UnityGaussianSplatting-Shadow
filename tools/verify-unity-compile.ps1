@@ -8,6 +8,8 @@ param(
 
 $ErrorActionPreference = "Stop"
 $repoRoot = Split-Path -Parent $PSScriptRoot
+# powershell -File passes "-Projects A,B" as a single string; normalize comma-separated input.
+$Projects = @($Projects | ForEach-Object { $_ -split "," } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 
 if (-not $UnityPath) { $UnityPath = $env:UNITY_EDITOR }
 if (-not $UnityPath) { $UnityPath = "C:/Program Files/Unity/Hub/Editor/6000.0.81f1/Editor/Unity.exe" }
@@ -21,8 +23,16 @@ foreach ($name in $Projects) {
   $logPath = Join-Path ([IO.Path]::GetTempPath()) ("gs-unity-compile-" + $name + ".log")
   if (Test-Path $logPath) { Remove-Item $logPath -Force }
 
-  & $UnityPath -batchmode -nographics -quit -projectPath $projectPath -logFile $logPath
-  $exitCode = $LASTEXITCODE
+  $prevEap = $ErrorActionPreference
+  $ErrorActionPreference = "Continue"
+  try {
+    # Start-Process -Wait is required: powershell does not wait for GUI executables invoked with '&'.
+    $unityArgs = @("-batchmode", "-nographics", "-quit", "-projectPath", $projectPath, "-logFile", $logPath)
+    $proc = Start-Process -FilePath $UnityPath -ArgumentList $unityArgs -Wait -PassThru -NoNewWindow
+    $exitCode = $proc.ExitCode
+  } finally {
+    $ErrorActionPreference = $prevEap
+  }
 
   $issues = @()
   if (Test-Path $logPath) {

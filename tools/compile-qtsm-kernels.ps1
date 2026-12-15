@@ -46,8 +46,8 @@ $dxc = Find-Compiler 'DXC' 'dxc.exe'
 if (-not $fxc) { Write-Error 'fxc.exe not found in Windows Kits (set FXC env var to override)'; exit 1 }
 if (-not $dxc) { Write-Error 'dxc.exe not found in Windows Kits (set DXC env var to override)'; exit 1 }
 
-# Preprocess: drop Unity-only '#pragma kernel' lines into a temp file next to the original
-# (same directory, so relative includes in the shader keep resolving; .meta is untouched).
+# Preprocess: strip Unity-only '#pragma kernel' lines into a BOM-less UTF-8 temp file in the system
+# temp directory; includes resolve through the /I (fxc) and -I (dxc) shader directory arguments.
 $srcDir = Split-Path -Parent $shader
 $srcName = Split-Path -Leaf $shader
 try {
