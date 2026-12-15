@@ -13,6 +13,10 @@
 Note that the project requires DX12 or Vulkan on Windows, i.e. **DX11 will not work**. Go to player settings graphics APIs
 section and change Windows to use DX12.
 
+### Package compatibility metadata
+
+`package/package.json` keeps the upstream `2022.3` minimum (`unityRelease` 7f1) and upstream dependency floors. URP 17 and HDRP 14/17 require Unity 6; this fork is verified on Unity `6000.0.81f1` (BiRP, URP 17, HDRP 17) with D3D12 and Vulkan. Treat Unity `2022.3` as the upstream baseline, not a tested configuration for the fork's shadow pipeline.
+
 ### How do gaussians interact with regular rendering?
 
 GaussianSplatRenderer objects are rendered after all opaque objects and skybox is rendered, and are tested against Z buffer.
@@ -42,3 +46,5 @@ After reviewing the analysis, Apply creates realtime Unity lights and registers 
 
 - **MSAA:** The shadow pipeline supports closest-sample MSAA depth resolve in URP/HDRP and MSAA soft-depth in BiRP, though upstream splat rendering itself is primarily tested without MSAA.
 - **Graphics APIs:** Direct3D 11 and OpenGL Core do not render splats because upstream v2.0.0 splat sorting/rendering requires Shader Model 6.0 wave operations (`Direct3D 12`, `Vulkan`, or `Metal` is required).
+- **Unity version:** `package/package.json` declares Unity `2022.3` as its minimum (inherited from upstream). The fork's shadow pipeline is verified on Unity `6000.0.81f1`, and URP 17 / HDRP 14+ require Unity 6.
+- **Local verification:** `tools/compile-qtsm-kernels.ps1` compiles the 8 QTSM compute kernels with FXC and DXC; `tools/verify-unity-compile.ps1` runs Unity batchmode compilation for the example projects.

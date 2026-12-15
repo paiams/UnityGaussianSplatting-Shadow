@@ -67,6 +67,7 @@
 | **HDRP 17** | `17.97 ms` (`55.7 FPS`) | `26.42 ms` (`37.8 FPS`) | `25.24 ms` (`39.6 FPS`) |
 
 - **렌더 파이프라인:** Unity `6000.0.81f1`의 **URP 17**, **HDRP 17**, **빌트인 렌더 파이프라인(BiRP)**에서 메시와 스플랫이 서로 그림자를 주고받는 Compute Tile QTSM 다중 광원 그림자를 지원합니다. BiRP는 Direct3D 12에서 검증했습니다. **HDRP 14**도 지원합니다.
+- **Unity 버전:** `package/package.json`은 업스트림의 `2022.3` 최소 버전을 유지합니다. 이 포크의 그림자 파이프라인은 Unity `6000.0.81f1`에서 검증했으며 URP 17 / HDRP 14 이상은 Unity 6가 필요합니다.
 - **그래픽스 API:** **Direct3D 12**와 **Vulkan**에서 동일한 렌더링 품질과 타일 오버플로 `0`을 검증했습니다. [GaussianQuantileShadow.compute](./package/Shaders/Resources/GaussianQuantileShadow.compute) 자체는 웨이브 연산 없는 Shader Model 5.0이지만, 업스트림 v2.0.0 스플랫 렌더러(`GaussianSplatUtilities.compute` / `DeviceRadixSort.hlsl`)가 SM 6.0 웨이브 연산(`wavebasic` / `waveballot`)을 요구하므로 전체 스플랫 렌더링에는 **D3D12, Vulkan 또는 Metal**이 필요합니다 (Direct3D 11 및 OpenGL Core에서는 스플랫이 출력되지 않습니다).
 
 ---

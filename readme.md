@@ -67,6 +67,7 @@ Same scene (`1920×1080`, RTX 3080, D3D12, 447,294 splats, bidirectional mesh sh
 | **HDRP 17** | `17.97 ms` (`55.7 FPS`) | `26.42 ms` (`37.8 FPS`) | `25.24 ms` (`39.6 FPS`) |
 
 - **Render Pipelines:** Compute Tile QTSM multi-light shadows, including bidirectional mesh shadows, are supported in **URP 17**, **HDRP 17**, and the **Built-in Render Pipeline (BiRP)** on Unity `6000.0.81f1`. BiRP was verified on Direct3D 12. **HDRP 14** is also supported.
+- **Unity version:** `package/package.json` keeps the upstream `2022.3` minimum; the fork's shadow pipeline is verified on Unity `6000.0.81f1` (URP 17 / HDRP 14+ require Unity 6).
 - **Graphics APIs:** Verified end-to-end on **Direct3D 12** and **Vulkan** with identical visual output and zero tile overflow. Although [GaussianQuantileShadow.compute](./package/Shaders/Resources/GaussianQuantileShadow.compute) is wave-free Shader Model 5.0, upstream v2.0.0 splat rendering (`GaussianSplatUtilities.compute` / `DeviceRadixSort.hlsl`) requires SM 6.0 wave operations (`wavebasic` / `waveballot`), so full splat rendering requires **D3D12, Vulkan, or Metal** (Direct3D 11 and OpenGL Core do not render splats).
 
 ---
