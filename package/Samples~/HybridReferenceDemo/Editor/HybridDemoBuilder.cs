@@ -272,11 +272,11 @@ namespace GaussianSplatting.HybridDemo.Editor
                     {
                         string source = GaussianSplatReader.ResolvePath(Application.streamingAssetsPath, rig.backdropRenderer.m_SourcePath);
                         if (!GaussianSplatPaths.IsUrl(source) && !File.Exists(source))
-                            diagnostics.Add($"Backdrop file '{source}' is missing. Set the PLY / SPZ field to an existing file or URL.");
+                            diagnostics.Add($"Backdrop file '{source}' is missing. Set the PLY / SPZ / glTF / GLB / SOG field to an existing file or URL.");
                     }
                     catch (ArgumentException e)
                     {
-                        diagnostics.Add($"Set a valid PLY / SPZ source on the demo backdrop. {e.Message}");
+                        diagnostics.Add($"Set a valid PLY / SPZ / glTF / GLB / SOG source on the demo backdrop. {e.Message}");
                     }
                 }
             }

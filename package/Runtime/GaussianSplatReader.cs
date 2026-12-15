@@ -11,7 +11,7 @@ namespace GaussianSplatting.Runtime
         {
             string path = sourcePath ?? "";
             if (string.IsNullOrWhiteSpace(path))
-                throw new ArgumentException("Choose a PLY/SPZ file path or URL");
+                throw new ArgumentException("Choose a PLY/SPZ/glTF/GLB/SOG file path or URL");
             bool url = GaussianSplatPaths.IsUrl(path);
             string filePath = path;
             if (url)
@@ -25,7 +25,8 @@ namespace GaussianSplatting.Runtime
                 filePath = path;
             }
             string ext = Path.GetExtension(filePath).ToLowerInvariant();
-            if (ext != ".ply" && ext != ".spz") throw new ArgumentException("Source must be a .ply or .spz file");
+            if (ext != ".ply" && ext != ".spz" && ext != ".gltf" && ext != ".glb" && ext != ".sog")
+                throw new ArgumentException("Source must be a .ply, .spz, .gltf, .glb or .sog file");
             if (url)
                 return path;
             if (Path.IsPathRooted(path))

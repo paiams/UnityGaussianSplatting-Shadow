@@ -171,7 +171,21 @@ namespace GaussianSplatting.Runtime
                 m_Input = new NativeArray<byte>(capacity * m_Ply.stride, Allocator.Persistent, NativeArrayOptions.UninitializedMemory);
                 StartConversion();
             }
-            else throw new InvalidDataException("Expected binary PLY or SPZ (versions 1–4)");
+            else if (GaussianSplatGltfReader.IsGltf(m_Stream))
+            {
+                // Unlike PLY/SPZ, glTF resolves random-access views and packs the entire
+                // scene synchronously on the main thread, after any URL download.
+                m_Data = GaussianSplatGltfReader.Read(m_Stream);
+                DisposeSource();
+                m_State = State.Cameras;
+            }
+            else if (a == 'P' && b == 'K') // SOG bundled ZIP; image decode requires the main thread
+            {
+                m_Data = GaussianSplatSogReader.ReadBundle(m_Stream);
+                DisposeSource();
+                m_State = State.Cameras;
+            }
+            else throw new InvalidDataException("Expected binary PLY, SPZ (versions 1–4), glTF, GLB or SOG");
         }
 
         unsafe void StartZstdDecompression()
