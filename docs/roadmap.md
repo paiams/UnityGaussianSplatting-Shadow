@@ -128,7 +128,10 @@
 ### Phase 3 — 실내 보행과 Collision Proxy 자동 추출기 ("Drop-in Unity 3DGS Hybrid Game Toolkit" 완성)
 - [실내 보행 도구](../package/Samples~/IndoorWalk/README.md)로 단층 바닥을 추정하고 로컬 Gaussian PLY에서 편집 가능한 장애물 상자를 생성한다. 계단, 복층과 촬영되지 않은 출구에는 별도 충돌 설정이 필요하다.
 - `.ply` / `.spz`에서 불투명 스플랫 복셀화 또는 멀티뷰 Depth 기반 로우폴리 `MeshCollider`를 원클릭 생성하는 에디터 툴.
+- **Scene Setup Wizard**: `Tools → Gaussian Splats → Scene Setup Wizard`에서 씬 진단, 스플랫 렌더러 생성/소스 지정, 섀도우 렌더러 생성, 자동 광원 탐색 설정, Light & Probe Auto-Extractor 실행을 한 창에서 처리.
 
 ### Phase 4 (중장기) — 대규모 게임 스테이지 확장
 - `.sog` / glTF `KHR_gaussian_splatting` 표준 포맷 및 청크/LOD 스트리밍 지원 검토 (기존 정적 QTSM 캐시 + 동적 메시 뎁스 분리 구조와 결합).
-  - 기본 `.sog`(v1~v3 번들) 및 glTF/GLB 기본 로더, SPZ v4 확장 레코드 파싱 구현됨. 남은 항목: 청크/LOD 스트리밍, SOG WebP 선택 의존성 정리.
+  - 기본 `.sog`(v1~v3 번들) 및 glTF/GLB 기본 로더, SPZ v4 확장 레코드 파싱 구현됨.
+  - 기본 스트리밍/LOD 컨트롤러 `GaussianSplatStreamingVolume` 구현됨(청크 예산, 거리 하이스테리시스, 그림자 인식 우선순위). [문서](./streaming-lod.md)
+  - 남은 항목: SOG WebP 선택 의존성 정리, 실제 대형 스캔 벤치마크, 단일 정렬 GPU 버퍼 기반 스트리밍.

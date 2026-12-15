@@ -105,6 +105,14 @@ https://github.com/paiams/UnityGaussianSplatting-Shadow.git?path=/package#develo
 
 **지원 소스 포맷:** `.ply`(바이너리 3DGS), `.spz` 1~4 버전, `KHR_gaussian_splatting`을 사용하는 `.gltf`/`.glb`(기본 비압축 확장, POINTS 프리미티브, 씬 노드 변환, SH 0~3차), 번들 `.sog`(v1~v3; 비번들 SOG는 `GaussianSplatSogReader` API로 읽을 수 있음). SPZ v4 확장 레코드는 파싱하며, RUB가 아닌 좌표계 확장과 압축·미지원 glTF 확장은 명확한 오류로 거부합니다. SOG WebP 텍스처는 선택적 MIT `com.netpyoung.webp` 0.3.22 Unity 패키지가 필요하고, PNG/JPEG SOG 텍스처는 추가 패키지 없이 동작합니다. 또는 PlayCanvas SplatTransform으로 SOG를 SPZ/PLY로 변환하세요.
 
+### 스트리밍 및 LOD
+
+여러 방 규모의 스캔에는 `GaussianSplatStreamingVolume`을 추가하고 **Manifest Path**에 청크 경계와 LOD 소스 목록을 담은 JSON 매니페스트를 지정합니다. 화면에 보이는 청크를 우선하고, 활성 광원 근처의 화면 밖 청크에 그림자 관련 우선순위를 주며, 거리 하이스테리시스와 함께 스플랫 예산을 지킵니다. [스트리밍/LOD 매니페스트](./docs/streaming-lod.md)
+
+### Scene Setup Wizard
+
+**Tools → Gaussian Splats → Scene Setup Wizard**를 열면 씬을 진단하고, 스플랫 렌더러 생성·소스 지정, 섀도우 렌더러 생성, 자동 광원 탐색 설정, Light & Probe Auto-Extractor 실행을 한 창에서 처리합니다. 카메라와 광원 자체는 바꾸지 않습니다.
+
 ### GS Light & Probe Auto-Extractor
 
 **Tools → Gaussian Splats → Light & Probe Auto-Extractor** 메뉴를 열거나, 로딩이 끝난 `GaussianSplatRenderer`에서 **Extract Lights & Probes...**를 클릭합니다. 표준 `.ply`, `.spz` 씬은 다시 학습할 필요가 없습니다. BiRP, URP, HDRP에서 스플랫만 따로 360° 큐브맵으로 캡처하고 GPU에서 수집한 밝은 스플랫 샘플을 묶어 광원을 찾습니다.

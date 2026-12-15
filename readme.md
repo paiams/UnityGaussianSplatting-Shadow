@@ -105,6 +105,14 @@ https://github.com/paiams/UnityGaussianSplatting-Shadow.git?path=/package#develo
 
 **Source formats:** `.ply` (binary 3DGS), `.spz` versions 1–4, `.gltf`/`.glb` with `KHR_gaussian_splatting` (baseline uncompressed extension, POINTS primitives, scene transforms, SH degree 0–3), and bundled `.sog` (v1–v3; unpacked SOG is available through `GaussianSplatSogReader`). SPZ v4 extension records are parsed; non-RUB coordinate-system extensions and compressed/unsupported glTF extensions are rejected with a clear error. SOG WebP textures require the optional MIT `com.netpyoung.webp` 0.3.22 Unity package; PNG/JPEG SOG textures work without it, or convert SOG to SPZ/PLY with PlayCanvas SplatTransform.
 
+### Streaming & LOD
+
+For multi-room scans, add `GaussianSplatStreamingVolume` and point **Manifest Path** at a JSON manifest of chunk bounds and LOD sources. It prioritizes visible chunks, keeps shadow-relevant off-screen chunks near active lights, and enforces a splat budget with distance hysteresis. See [Streaming & LOD manifest](./docs/streaming-lod.md).
+
+### Scene Setup Wizard
+
+Open **Tools → Gaussian Splats → Scene Setup Wizard** to validate the scene, create or assign a splat renderer, ensure a shadow renderer, configure automatic light discovery, and launch the Light & Probe Auto-Extractor. It does not replace your camera or lights.
+
 ### GS Light & Probe Auto-Extractor
 
 Open **Tools → Gaussian Splats → Light & Probe Auto-Extractor** or click **Extract Lights & Probes...** on a loaded `GaussianSplatRenderer`. Standard `.ply` and `.spz` scenes need no retraining. The tool captures standalone 360° splat cubemaps in BiRP, URP, or HDRP and clusters bright splat samples collected on the GPU.
