@@ -12,8 +12,13 @@
   "version": "2.0.0-shadow.1",
   "samples": [
     {
-      "displayName": "Indoor Walk Tools",
-      "description": "Optional scripts for fitting a floor, importing obstacle boxes and setting up foot contacts and a follow camera for your own Humanoid.",
+      "displayName": "Hybrid Reference Demo",
+      "description": "Playable hybrid 3DGS + Unity mesh character demo with multi-light QTSM, Shadow Catcher, dynamic spot relighting, and automated 2x3 comparison capture across BiRP, URP, and HDRP.",
+      "path": "Samples~/HybridReferenceDemo"
+    },
+    {
+      "displayName": "Indoor Humanoid Walk",
+      "description": "Set up a third-person walker with your own Humanoid, idle and walk clips, scan and collision geometry. Includes foot contacts and camera collision.",
       "path": "Samples~/IndoorWalk"
     }
   ]

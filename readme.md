@@ -113,11 +113,19 @@ Set the playable bounds, click **Analyze Scene**, and review the inferred lights
 
 Use **Custom Sample Positions** when a regular grid would land inside furniture or skip a room. Enter two to four world positions. In **Analyze Scene**, match the numbered lights in Scene view to the fixtures, then edit **World Position** and **Range** or deselect a candidate. The bounds notice is advisory. A window light may legitimately be outside.
 
-### Indoor walk tools
+### Indoor Humanoid Walk
 
-To use your own Humanoid in an aligned indoor scan, import **Samples → Indoor Walk Tools** in Package Manager. This adds optional scripts for foot contacts, camera movement and collision setup. Supply your own scan, character and animation clips.
+Import **Samples → Indoor Humanoid Walk** from this checkout. Place your own Humanoid on a collision floor, select its Animator root, and choose **Tools → Gaussian Splats → Indoor Walk → Prepare Selected Humanoid**. Assign looping idle and walk clips, the floor and camera obstacle layers, and a main camera. Use WASD or arrows to walk, Q/E or right-drag to turn, and R to reset. The sample supports the Input System and legacy input.
 
-Use an existing floor or [fit one from a nearly level scan](./package/Samples~/IndoorWalk/README.md#fit-a-walkable-floor). For a local Gaussian PLY, [import editable obstacle boxes](./package/Samples~/IndoorWalk/README.md#obstacle-boxes-from-a-ply) with PlayCanvas SplatTransform. Check doorways, drops and unscanned exits before playing. [Setup and calibration](./package/Samples~/IndoorWalk/README.md)
+For an aligned, nearly level indoor scan, keep your floor or select **Indoor Walker** and use [Fit Walkable Floor](./package/Samples~/IndoorWalk/README.md#fit-a-walkable-floor). For a local Gaussian PLY, [generate editable obstacle boxes](./package/Samples~/IndoorWalk/README.md#obstacle-boxes-from-a-ply) with PlayCanvas SplatTransform. Inspect exits and furniture, then save. The follow camera adjusts its near clip plane in corners. The player has no extra dependencies. [Two additional indoor playtests and limitations (Korean)](./docs/indoor-transfer.md)
+
+The walker sets up heel and forefoot markers for skinned shoes. **Contact Shadow Soles** and **Contact Shadow Casters** share four slots, with rigid meshes first. Scans, characters and animations stay outside the package. [Setup and calibration](./package/Samples~/IndoorWalk/README.md) · [Windows playtest and limitations (Korean)](./docs/indoor-walk.md)
+
+### Hybrid Reference Demo
+
+In Package Manager, import **Samples → Hybrid Reference Demo**, then choose **Tools → Gaussian Splats → Hybrid Demo → Build Rig**. Walk a mesh character through a 3DGS backdrop and compare **Unshadowed**, **Proxy-Only**, and **Multi-Light QTSM**. The demo menu also validates pipeline setup, opens the Light & Probe Auto-Extractor for the backdrop, and captures both poses as a 2×3 comparison with a contact sheet and manifest. [Sample setup and controls](./package/Samples~/HybridReferenceDemo/README.md)
+
+New rigs keep the supporting foot in place while the other leg swings or turns. Align **Collision Floor** with the scan. Existing rigs without foot and floor references keep their previous animation. [Café experiment and limitations (Korean)](./docs/cafe-grounding.md)
 
 ### Multi-light setup
 

@@ -1,10 +1,10 @@
-# Indoor Walk Tools
+# Indoor Humanoid Walk
 
-These optional scripts connect a Humanoid you supply to a third-person camera, a CharacterController and the package's contact shadows. Your scan, rig, motions, materials and collision geometry stay in your project.
+This sample connects a Humanoid you supply to a third-person camera, a CharacterController and the package's contact shadows. It includes scripts only. Your scan, rig, motions, materials and collision geometry stay in your project.
 
 ## From a blank Universal 3D project
 
-1. In Unity 6 with URP 17, install Gaussian Splatting from this checkout's `package/package.json`. In Package Manager, open **Samples** and import **Indoor Walk Tools**. Keep the Animation and Physics modules. The default Input System works. With legacy input the arrow keys and WASD use the Horizontal and Vertical axes.
+1. In Unity 6 with URP 17, install Gaussian Splatting from this checkout's `package/package.json`. In Package Manager import **Indoor Humanoid Walk**. Keep the Animation and Physics modules. The default Input System works. With legacy input the arrow keys and WASD use the Horizontal and Vertical axes.
 2. Use an empty scene with a **MainCamera**. Add **Gaussian Splat URP Feature** (`GaussianSplatURPFeature`) to the renderer used by the active quality level, usually **PC_Renderer**. Keep Render Graph enabled. Use Direct3D 12 or Vulkan on Windows. No VR module is required for a desktop project.
 3. Copy a binary Gaussian PLY or SPZ to `Assets/StreamingAssets`. Add a **Gaussian Splat Renderer** and enter the filename relative to that folder. Wait for the scan to appear. Rotate and scale the scan until its floor is up and a doorway fits a person. Check a known dimension before treating a scan unit as a metre.
 4. Set up separate **Walkable** and **Obstacles** layers. Keep them separate from the character layer and enable collisions with the character. Keep an existing BoxCollider or static MeshCollider floor, or [fit a new floor](#fit-a-walkable-floor) after step 7. Add invisible colliders for walls and furniture manually or use the [PLY workflow](#obstacle-boxes-from-a-ply).
@@ -12,7 +12,7 @@ These optional scripts connect a Humanoid you supply to a third-person camera, a
 6. Add one **Gaussian Splat Shadow Renderer**. Include a Unity point or spot light in **Shadow Lights**, set its role to **Shadow Catcher**, and choose **Full Bidirectional Qtsm**. Enable mesh casting and receiving. Set **Contact Shadow Layers** to **Walkable**. Keep the character in **Mesh Shadow Caster Layers**. Use a lit opaque material and enable Cast Shadows on its renderers.
 7. Select the model's Animator root. Choose **Tools → Gaussian Splats → Indoor Walk → Prepare Selected Humanoid**. On the new parent, assign **Idle**, **Walk**, **View**, **Floor Layers** and **Camera Obstacles**. Use **Walkable** for the floor and **Obstacles** for the camera. Place the camera facing the initial direction of travel, with a field of view around 55°. Finish the collision setup before entering Play and focusing the Game view.
 
-**WASD / arrows** walk relative to the view. **Q / E** orbit. Hold the **right mouse button** and drag horizontally for fine control. **R** resets the player and camera.
+**WASD / arrows** walk relative to the view. **Q / E** orbit. Hold the **right mouse button** and drag horizontally for fine control. **R** resets the player and camera. The additional comparison keys in the Green Rooms build belong to that project.
 
 ## Fit a walkable floor
 

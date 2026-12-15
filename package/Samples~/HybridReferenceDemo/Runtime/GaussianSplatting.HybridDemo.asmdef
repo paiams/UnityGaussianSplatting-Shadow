@@ -1,0 +1,17 @@
+{
+    "name": "GaussianSplatting.HybridDemo",
+    "rootNamespace": "GaussianSplatting.HybridDemo",
+    "references": ["GaussianSplatting"],
+    "versionDefines": [
+        {
+            "name": "com.unity.render-pipelines.universal",
+            "expression": "",
+            "define": "GS_DEMO_URP"
+        },
+        {
+            "name": "com.unity.render-pipelines.high-definition",
+            "expression": "",
+            "define": "GS_DEMO_HDRP"
+        }
+    ]
+}

@@ -113,11 +113,19 @@ https://github.com/paiams/UnityGaussianSplatting-Shadow.git?path=/package#develo
 
 균등하게 배치한 캡처 지점이 가구 안에 들어가거나 방 하나가 빠진다면 **Custom Sample Positions**를 켜고 월드 좌표 2~4개를 입력하세요. **Analyze Scene**을 누른 뒤 씬 뷰의 번호로 광원과 실제 등기구를 대조합니다. **World Position**과 **Range**를 조정하거나 후보의 선택을 해제할 수 있습니다. 범위 밖이라는 안내가 떠도 창밖의 빛이라면 그대로 둘 수 있습니다.
 
-### 실내 보행 도구
+### Indoor Humanoid Walk
 
-정렬한 실내 스캔에서 직접 준비한 Humanoid를 사용하려면 Package Manager에서 **Samples → Indoor Walk Tools**를 가져오세요. 발 접촉점과 카메라 이동, 충돌 설정을 위한 선택형 스크립트가 추가됩니다. 스캔과 캐릭터, 애니메이션 클립은 직접 준비하세요.
+이 체크아웃에서 **Samples → Indoor Humanoid Walk**를 가져옵니다. 준비한 Humanoid를 충돌 바닥 위에 놓고 Animator가 있는 최상위 오브젝트를 선택한 뒤 **Tools → Gaussian Splats → Indoor Walk → Prepare Selected Humanoid**를 누릅니다. 반복 재생할 대기·걷기 클립과 바닥·카메라 장애물 레이어, 메인 카메라를 지정하세요. WASD나 방향키로 걷고 Q/E 또는 우클릭 드래그로 회전합니다. R을 누르면 출발 위치로 돌아옵니다. 새 Input System과 기존 입력을 모두 지원합니다.
 
-기존 바닥을 사용하거나 [완만한 바닥을 스캔에 맞춰 생성](./package/Samples~/IndoorWalk/README.md#fit-a-walkable-floor)할 수 있습니다. 로컬 Gaussian PLY에서는 PlayCanvas SplatTransform으로 [편집 가능한 장애물 상자](./package/Samples~/IndoorWalk/README.md#obstacle-boxes-from-a-ply)를 가져올 수 있습니다. 플레이 전에 문폭과 단차, 촬영되지 않은 출구를 확인하세요. [설정과 보정 방법](./package/Samples~/IndoorWalk/README.md)
+정렬된 단층 실내에서 기존 바닥을 유지하거나 **Indoor Walker**를 선택해 [Fit Walkable Floor](./package/Samples~/IndoorWalk/README.md#fit-a-walkable-floor)로 바닥을 만듭니다. 로컬 Gaussian PLY에서는 PlayCanvas SplatTransform으로 [편집 가능한 장애물 상자](./package/Samples~/IndoorWalk/README.md#obstacle-boxes-from-a-ply)도 생성할 수 있습니다. 출구와 가구를 확인하고 씬을 저장하세요. 따라가기 카메라는 모서리에서 근거리 클리핑 거리를 조절합니다. 플레이어에 추가 의존성이 생기지 않습니다. [추가 실내 두 곳의 플레이 검증과 한계](./docs/indoor-transfer.md)
+
+신발이 한 스킨드 메시여도 뒤꿈치와 앞꿈치에 접촉점을 만듭니다. **Contact Shadow Soles**와 **Contact Shadow Casters**를 합쳐 최대 4개까지 처리하며 기존 메시가 우선입니다. 스캔, 캐릭터, 모션은 패키지에 포함되지 않습니다. [샘플 설정과 보정](./package/Samples~/IndoorWalk/README.md) · [Windows 플레이 검증과 한계](./docs/indoor-walk.md)
+
+### Hybrid Reference Demo
+
+Package Manager에서 **Samples → Hybrid Reference Demo**를 가져온 뒤 **Tools → Gaussian Splats → Hybrid Demo → Build Rig**를 선택합니다. 3DGS 배경에서 메시 캐릭터를 움직이며 **Unshadowed**, **Proxy-Only**, **Multi-Light QTSM**을 비교할 수 있습니다. 같은 메뉴에서 렌더 파이프라인 설정을 검사하고, 배경용 Light & Probe Auto-Extractor를 열고, 두 포즈를 2×3 비교 이미지와 매니페스트로 저장할 수 있습니다. [샘플 설정 및 조작법](./package/Samples~/HybridReferenceDemo/README.md)
+
+새로 만든 리그는 걷거나 방향을 바꿀 때 디딘 발을 바닥에 고정합니다. **Collision Floor**를 스캔의 바닥에 맞추세요. 발과 바닥 참조가 없는 기존 리그는 이전 보행을 유지합니다. [카페 실험과 한계](./docs/cafe-grounding.md)
 
 ### 다중 광원 설정
 
