@@ -87,7 +87,7 @@
 Unity Package Manager에서 **+ → Install package from git URL...**을 선택합니다. 안정판을 설치하려면 아래 주소를 사용하세요.
 
 ```text
-https://github.com/paiams/UnityGaussianSplatting-Shadow.git?path=/package#v2.0.0-shadow.1
+https://github.com/paiams/UnityGaussianSplatting-Shadow.git?path=/package#v2.0.0-shadow.2
 ```
 
 **Indoor Walk Tools**, 접촉 그림자와 최신 조명 추출기를 사용하려면 아래 개발 브랜치 주소로 설치하세요. 업데이트할 때마다 내용이 달라질 수 있습니다.
