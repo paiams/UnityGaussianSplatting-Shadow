@@ -98,10 +98,12 @@ https://github.com/paiams/UnityGaussianSplatting-Shadow.git?path=/package#develo
 
 ### 씬 설정
 
-1. 바이너리 3DGS `.ply` 또는 `.spz` 파일을 `Assets/StreamingAssets`에 넣습니다. 게임 오브젝트에 `GaussianSplatRenderer`를 추가하고 파일을 **PLY / SPZ** 필드로 끌어다 놓습니다.
+1. 바이너리 3DGS `.ply`, `.spz`, `.gltf`, `.glb` 또는 번들 `.sog` 파일을 `Assets/StreamingAssets`에 넣습니다. 게임 오브젝트에 `GaussianSplatRenderer`를 추가하고 파일을 **PLY / SPZ / glTF / GLB / SOG** 필드로 끌어다 놓습니다.
 2. *(선택)* 투명도 처리 방식을 바꾸려면 `GaussianSplatRenderingOptions`를 추가해 **Sorted Blended** 또는 **Stochastic + Temporal**을 선택합니다.
 3. 씬에 `GaussianSplatShadowRenderer`를 하나 추가합니다. 점 광원 하나만 사용하려면 `pointLight`에 할당합니다. 활성 스플랫 렌더러는 자동으로 수집됩니다.
 4. **URP:** 렌더러에 `GaussianSplatURPFeature`를 추가합니다. **HDRP:** Custom Pass Volume에 `GaussianSplatHDRPPass`를 추가하고 Injection Point를 **BeforeTransparent**로 설정합니다. **BiRP**에서는 카메라가 스플랫 렌더링 패스를 자동으로 실행합니다.
+
+**지원 소스 포맷:** `.ply`(바이너리 3DGS), `.spz` 1~4 버전, `KHR_gaussian_splatting`을 사용하는 `.gltf`/`.glb`(기본 비압축 확장, POINTS 프리미티브, 씬 노드 변환, SH 0~3차), 번들 `.sog`(v1~v3; 비번들 SOG는 `GaussianSplatSogReader` API로 읽을 수 있음). SPZ v4 확장 레코드는 파싱하며, RUB가 아닌 좌표계 확장과 압축·미지원 glTF 확장은 명확한 오류로 거부합니다. SOG WebP 텍스처는 선택적 MIT `com.netpyoung.webp` 0.3.22 Unity 패키지가 필요하고, PNG/JPEG SOG 텍스처는 추가 패키지 없이 동작합니다. 또는 PlayCanvas SplatTransform으로 SOG를 SPZ/PLY로 변환하세요.
 
 ### GS Light & Probe Auto-Extractor
 

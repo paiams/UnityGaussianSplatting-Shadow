@@ -98,10 +98,12 @@ https://github.com/paiams/UnityGaussianSplatting-Shadow.git?path=/package#develo
 
 ### Scene Setup
 
-1. Place a binary 3DGS `.ply` or `.spz` file in `Assets/StreamingAssets`. Add a `GaussianSplatRenderer` component and drag the file into its **PLY / SPZ** field.
+1. Place a binary 3DGS `.ply`, `.spz`, `.gltf`, `.glb`, or bundled `.sog` file in `Assets/StreamingAssets`. Add a `GaussianSplatRenderer` component and drag the file into its **PLY / SPZ / glTF / GLB / SOG** field.
 2. *(Optional)* Add `GaussianSplatRenderingOptions` to choose **Sorted Blended** or **Stochastic + Temporal** transparency.
 3. Add one `GaussianSplatShadowRenderer` to the scene. For a single point light, assign it to `pointLight`. All active splat renderers are collected automatically.
 4. **URP:** Add `GaussianSplatURPFeature` to your URP Renderer. **HDRP:** Add `GaussianSplatHDRPPass` to a Custom Pass Volume with Injection Point set to **BeforeTransparent**. In **BiRP**, the camera runs the splat passes automatically.
+
+**Source formats:** `.ply` (binary 3DGS), `.spz` versions 1–4, `.gltf`/`.glb` with `KHR_gaussian_splatting` (baseline uncompressed extension, POINTS primitives, scene transforms, SH degree 0–3), and bundled `.sog` (v1–v3; unpacked SOG is available through `GaussianSplatSogReader`). SPZ v4 extension records are parsed; non-RUB coordinate-system extensions and compressed/unsupported glTF extensions are rejected with a clear error. SOG WebP textures require the optional MIT `com.netpyoung.webp` 0.3.22 Unity package; PNG/JPEG SOG textures work without it, or convert SOG to SPZ/PLY with PlayCanvas SplatTransform.
 
 ### GS Light & Probe Auto-Extractor
 
