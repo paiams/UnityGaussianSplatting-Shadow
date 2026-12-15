@@ -101,16 +101,11 @@ namespace GaussianSplatting.Runtime
             xr.StopSinglePass(cmd);
             var cameraView = xr.enabled ? xr.GetViewMatrix(0) : cam.worldToCameraMatrix;
             bool deferred = shadow && shadow.HasValidDeferredShadowSetup &&
-                shadow.EnsureAndBakeShadowMap(cmd, true, cameraView.determinant > 0f, afterBake: () =>
+                shadow.BakeBindAndApplyShadowMap(cmd, true, cameraView.determinant > 0f, true, afterBake: () =>
                 {
                     if (shadow.enableMeshShadowCasting)
                         cmd.SetViewProjectionMatrices(cam.worldToCameraMatrix, cam.projectionMatrix);
                 }, referenceCamera: cam);
-            if (deferred)
-            {
-                shadow.BindShadowMaps(cmd);
-                shadow.SetGlobalShadowParameters(cmd, true);
-            }
             var depthTexture = ctx.cameraDepthBuffer.rt;
             TextureDimension depthDim = depthTexture ? depthTexture.dimension : TextureXR.dimension;
             var colorTexture = ctx.cameraColorBuffer.rt;
