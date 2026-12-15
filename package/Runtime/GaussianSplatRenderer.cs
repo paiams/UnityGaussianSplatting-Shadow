@@ -765,17 +765,12 @@ namespace GaussianSplatting.Runtime
             var projection = cam.projectionMatrix;
             var gpuProjection = GL.GetGPUProjectionMatrix(projection, true);
             bool deferred = shadow && shadow.HasValidDeferredShadowSetup &&
-                shadow.EnsureAndBakeShadowMap(cmd, true, view.determinant > 0f, afterBake: () =>
+                shadow.BakeBindAndApplyShadowMap(cmd, true, view.determinant > 0f, false, afterBake: () =>
                 {
                     if (shadow.enableMeshShadowCasting)
                         cmd.SetViewProjectionMatrices(view, projection);
                 }, referenceCamera: cam);
-            if (deferred)
-            {
-                shadow.BindShadowMaps(cmd);
-                shadow.SetGlobalShadowParameters(cmd);
-            }
-            else
+            if (!deferred)
                 SetShadowDisabledGlobals(cmd);
 
             bool msaa = cam.targetTexture ? cam.targetTexture.antiAliasing > 1 :

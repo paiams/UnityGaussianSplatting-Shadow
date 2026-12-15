@@ -68,6 +68,7 @@ uint _QtsmNumBlocks;
 uint _QtsmMaxSplatsPerTile;
 uint _QtsmMaxFaceRefs;
 uint _QtsmMaxWideSplats;
+uint _QtsmResetOverflow; // 1 on the first slice of a readback window: clear accumulated overflow flags
 
 [numthreads(256,1,1)]
 void CSQtsmCalcSharedLightData(uint3 id : SV_DispatchThreadID)
@@ -120,7 +121,7 @@ void CSQtsmClearFace(uint3 id : SV_DispatchThreadID)
         _QtsmTileCursors[id.x] = 0;
     }
     if (id.x < 4u)
-        _QtsmCounters[id.x] = 0;
+        _QtsmCounters[id.x] = (id.x == 3u && _QtsmResetOverflow == 0u) ? _QtsmCounters[3] : 0u;
 }
 
 float QtsmFragmentCutoff()
