@@ -48,11 +48,11 @@ namespace GaussianSplatting.Runtime
 
             internal static float Luminance(float r, float g, float b) => 0.2126f * r + 0.7152f * g + 0.0722f * b;
 
-            internal float CatcherWeight(Color linearLight)
+            internal float CatcherWeight(Color linearLight, float intensity = 1f)
             {
                 // Negative selects independent shadows; zero is a weighted light with no energy.
                 if (!(catcherAmbientLuminance > 0f)) return -1f;
-                return Mathf.Max(0f, Luminance(linearLight.r, linearLight.g, linearLight.b)) / Mathf.Max(catcherAmbientLuminance, 1e-5f);
+                return Mathf.Max(0f, Luminance(linearLight.r, linearLight.g, linearLight.b) * intensity) / Mathf.Max(catcherAmbientLuminance, 1e-5f);
             }
 
             internal void InitializeInspectorDefaults()
@@ -1922,6 +1922,8 @@ namespace GaussianSplatting.Runtime
                 var color = light.color.linear;
                 if (light.useColorTemperature) color *= Mathf.CorrelatedColorTemperatureToRGB(light.colorTemperature);
                 float intensity = Mathf.Max(0f, light.intensity);
+                // Use the same units as the captured ambient. DynamicLit's HDRP remap has abrupt thresholds.
+                float catcherWeight = state.Entry.CatcherWeight(color, intensity * lightBrightness);
                 if (normalizePhysicalIntensity)
                 {
                     if (directional && intensity > 20f) intensity = Mathf.Clamp(intensity / 100000f, 0.05f, 4f);
@@ -1934,7 +1936,7 @@ namespace GaussianSplatting.Runtime
                 float near = fit.First.Near, far = fit.First.Far;
                 m_LightNearFarBias[i] = new Vector4(near, far, shadowBias, lightRadius);
                 m_LightSliceInfo[i] = new Vector4(state.Published ? state.QtsmBase : -1,
-                    state.Published && state.MeshValid ? state.MeshBase : -1, state.Entry.CatcherWeight(color), (int)state.Entry.role);
+                    state.Published && state.MeshValid ? state.MeshBase : -1, catcherWeight, (int)state.Entry.role);
                 hasShadowCatcher |= state.Entry.role == ShadowLightRole.ShadowCatcher;
                 hasDynamicLit |= state.Entry.role == ShadowLightRole.DynamicLit;
                 if (directional)

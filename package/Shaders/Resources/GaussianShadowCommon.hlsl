@@ -646,7 +646,9 @@ float4 GS_EvaluateMultiLightReceiver(float3 worldPos, float3 worldNormal, float 
         float atten, catcherAtten;
         float4 slices = _GSLightSliceInfo[i];
         bool dynamicLit = slices.w < 0.5f;
-        float vis = GS_EvaluateLight(i, worldPos, worldNormal, depthStdDev, pixelCoord, true, dynamicLit, atten, catcherAtten);
+        // Preserve existing manual and automatic lights. Only weighted catchers assume baked splat shadows.
+        bool includeSplatQtsm = dynamicLit || slices.z < 0.0f;
+        float vis = GS_EvaluateLight(i, worldPos, worldNormal, depthStdDev, pixelCoord, true, includeSplatQtsm, atten, catcherAtten);
         float4 color = _GSLightColorStrength[i];
         if (dynamicLit)
             mask.rgb += color.rgb * (atten * vis);

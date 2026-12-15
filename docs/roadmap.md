@@ -125,7 +125,8 @@
 - Custom `ReflectionProbe` 큐브맵 저장, Unity `LightProbeGroup` 베이크 옵션, `GaussianSplatShadowRenderer`에 `Shadow Catcher` 광원 등록.
 - 현재 `ProjectAmbientSH`는 여러 캡처를 합쳐 전역 환경광 한 벌을 만든다. `LightProbeGroup` 위치 배치와 Unity 베이크 옵션은 GS에서 위치별 SH를 계산해 보간하는 기능과 다르다. 다음 구현 순서는 1절의 카페 판정 결과를 따른다.
 
-### Phase 3 — Collision Proxy 자동 추출기 ("Drop-in Unity 3DGS Hybrid Game Toolkit" 완성)
+### Phase 3 — 실내 보행과 Collision Proxy 자동 추출기 ("Drop-in Unity 3DGS Hybrid Game Toolkit" 완성)
+- [실내 보행 도구](../package/Samples~/IndoorWalk/README.md)로 단층 바닥을 추정하고 로컬 Gaussian PLY에서 편집 가능한 장애물 상자를 생성한다. 계단, 복층과 촬영되지 않은 출구에는 별도 충돌 설정이 필요하다.
 - `.ply` / `.spz`에서 불투명 스플랫 복셀화 또는 멀티뷰 Depth 기반 로우폴리 `MeshCollider`를 원클릭 생성하는 에디터 툴.
 
 ### Phase 4 (중장기) — 대규모 게임 스테이지 확장

@@ -17,7 +17,7 @@ namespace GaussianSplatting.Editor
             CheckContactCasters();
 #endif
             CheckTwoLights();
-            CheckCafe();
+            CheckPendantLights();
         }
 
         static void CheckCatcherWeights()
@@ -27,6 +27,14 @@ namespace GaussianSplatting.Editor
             var ambient = new SphericalHarmonicsL2();
             ambient[0, 0] = ambient[1, 0] = ambient[2, 0] = 0.25f;
             var entry = GSLightRig.CreateShadowEntry(null, light, ambient);
+            foreach (float threshold in new[] { 20f, 100f })
+            {
+                float units = threshold == 20f ? 100000f : 156.25f;
+                var physical = GSLightRig.CreateShadowEntry(null, light, ambient, units);
+                if (!Mathf.Approximately(physical.CatcherWeight(Color.white, units), entry.CatcherWeight(Color.white)) ||
+                    physical.CatcherWeight(Color.white, threshold) >= physical.CatcherWeight(Color.white, threshold + 1f))
+                    throw new InvalidOperationException("Dimming an HDRP catcher must reduce its shadow weight.");
+            }
             light.Role = Shadow.ShadowLightRole.DynamicLit;
             var dynamicLit = GSLightRig.CreateShadowEntry(null, light, ambient);
             if (manual.CatcherWeight(Color.white) >= 0f || dynamicLit.catcherAmbientLuminance != 0f ||
@@ -156,7 +164,7 @@ namespace GaussianSplatting.Editor
             });
         }
 
-        static void CheckCafe()
+        static void CheckPendantLights()
         {
             Vector3[] pendants =
             {
@@ -205,14 +213,14 @@ namespace GaussianSplatting.Editor
             if (result.IsOutdoor || result.Lights.Count != pendants.Length || worstError >= 0.15f ||
                 !result.IndoorDiagnostics.candidates.Exists(c => c.rejectReason == "surfacePatch" &&
                     Vector3.Distance(c.position, floorPatch) < 0.15f))
-                throw new InvalidOperationException($"Expected six cafe pendants, found {result.Lights.Count}, " +
+                throw new InvalidOperationException($"Expected six pendant lights, found {result.Lights.Count}, " +
                     $"outdoor={result.IsOutdoor} ({result.OutdoorConfidence:F3}), max error={worstError:F3} m. " +
                     JsonUtility.ToJson(result.IndoorDiagnostics));
             var visibility = new GSLuminanceGrid.Visibility(grid);
             if (!visibility.Blocked(visibilityCheckStart, visibilityCheckStart + 0.95f * Vector3.forward, 0f, 0f) ||
                 visibility.Blocked(visibilityCheckStart, visibilityCheckStart + 0.5f * Vector3.forward, 0f, 0f))
-                throw new InvalidOperationException("Expected the cafe wall to block only the ray crossing it.");
-            Debug.Log($"Cafe light extraction self-check passed (6/6 pendants, max error {worstError:F3} m, indoor).");
+                throw new InvalidOperationException("Expected the wall to block only the ray crossing it.");
+            Debug.Log($"Pendant light extraction self-check passed (6/6 pendants, max error {worstError:F3} m, indoor).");
 
             void Plane(Vector3 start, Vector3 u, Vector3 v, int width, int height, Func<int, int, Color> albedo)
             {
