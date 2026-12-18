@@ -1,6 +1,6 @@
 # Refactor Plan: Shadow Renderer Collaborators
 
-- **Status:** Proposed — approval gate pending. No production code has been edited for this refactor.
+- **Status:** Implemented on `feature/shadow-collaborators` (commits `a2a57ed` extraction/routing, `28cbb87` cleanup, `aca06e6` review test fixes). This document preserves the approved plan and recon; `docs/tech-debt-ledger.md` carries the resolved evidence.
 - **Base revision:** `main` @ `2cb91ca` (`v2.0.0-shadow.2`; observed `2026-12-18`).
 - **Decided target from ledger:** `docs/tech-debt-ledger.md` `arch.runtime.shadow-renderer-god-class` and `contract.runtime.temporal-hash-manual-list`.
 - **Target shape:** behavior-preserving extraction of mesh-caster tracking/drawing and QTSM resource lifecycle into internal collaborators with explicit contracts; keep all public/serialized fields, pipeline entry points, and shader contracts unchanged.
