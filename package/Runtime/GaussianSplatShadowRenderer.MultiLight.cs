@@ -4,7 +4,6 @@ using System.Collections.Generic;
 using Unity.Profiling;
 using Unity.Profiling.LowLevel;
 using UnityEngine;
-using UnityEngine.Experimental.Rendering;
 using UnityEngine.Rendering;
 using UnityEngine.SceneManagement;
 using UnityEngine.Serialization;
@@ -31,25 +30,6 @@ namespace GaussianSplatting.Runtime
         static readonly int s_GSDirRefCamPosID = Shader.PropertyToID("_GSDirRefCamPos");
         static readonly int s_GSDirRefCamForwardID = Shader.PropertyToID("_GSDirRefCamForward");
         static readonly int s_QtsmLinearDepthEncodingID = Shader.PropertyToID("_QtsmLinearDepthEncoding");
-        static readonly int s_QtsmBlockSumsID = Shader.PropertyToID("_QtsmBlockSums");
-        static readonly int s_QtsmCountersID = Shader.PropertyToID("_QtsmCounters");
-        static readonly int s_QtsmCrossingsOutID = Shader.PropertyToID("_QtsmCrossingsOut");
-        static readonly int s_QtsmFaceIndexID = Shader.PropertyToID("_QtsmFaceIndex");
-        static readonly int s_QtsmMaxFaceRefsID = Shader.PropertyToID("_QtsmMaxFaceRefs");
-        static readonly int s_QtsmMaxProjectedSplatsID = Shader.PropertyToID("_QtsmMaxProjectedSplats");
-        static readonly int s_QtsmMaxSplatsPerTileID = Shader.PropertyToID("_QtsmMaxSplatsPerTile");
-        static readonly int s_QtsmMaxWideSplatsID = Shader.PropertyToID("_QtsmMaxWideSplats");
-        static readonly int s_QtsmMetaOutID = Shader.PropertyToID("_QtsmMetaOut");
-        static readonly int s_QtsmNumBlocksID = Shader.PropertyToID("_QtsmNumBlocks");
-        static readonly int s_QtsmNumTilesID = Shader.PropertyToID("_QtsmNumTiles");
-        static readonly int s_QtsmProjectedSplatsID = Shader.PropertyToID("_QtsmProjectedSplats");
-        static readonly int s_QtsmTileCountsID = Shader.PropertyToID("_QtsmTileCounts");
-        static readonly int s_QtsmTileCursorsID = Shader.PropertyToID("_QtsmTileCursors");
-        static readonly int s_QtsmTileOffsetsID = Shader.PropertyToID("_QtsmTileOffsets");
-        static readonly int s_QtsmTileSplatIdsID = Shader.PropertyToID("_QtsmTileSplatIds");
-        static readonly int s_QtsmTilesXID = Shader.PropertyToID("_QtsmTilesX");
-        static readonly int s_QtsmTilesYID = Shader.PropertyToID("_QtsmTilesY");
-        static readonly int s_QtsmWideSplatIdsID = Shader.PropertyToID("_QtsmWideSplatIds");
 
         readonly Vector4[] m_LightPosType = new Vector4[kMaxLightSlots];
         readonly Vector4[] m_LightDirSpot = new Vector4[kMaxLightSlots];
@@ -118,22 +98,16 @@ namespace GaussianSplatting.Runtime
 
         MultiLightState[] m_MultiLights = new MultiLightState[kMaxShadowLights];
         MultiLightState[] m_PreviousMultiLights = new MultiLightState[kMaxShadowLights];
-        readonly List<RenderTexture> m_RetiredQtsmTextures = new();
         readonly List<ShadowLightEntry> m_AdmittedLights = new(kMaxShadowLights);
         readonly List<(Light Light, float DistanceSquared)> m_AutoLightCandidates = new();
         readonly Vector3[] m_CascadeCorners = new Vector3[16];
         readonly int[] m_MultiLightBakeOrder = new int[kMaxShadowLights];
         Light[] m_SceneLights;
-        Renderer[] m_SceneMeshRenderers;
-        int m_SceneLightFrame = -1, m_SceneMeshFrame = -1, m_AutoAdmissionFrame = -1;
-        // m_RetiredQtsmFrame is legacy (ShadowQtsmResources tracks the retirement frame); removed during cleanup.
-#pragma warning disable CS0414
-        int m_StagingLightId, m_RetiredQtsmFrame = -1;
-#pragma warning restore CS0414
+        int m_SceneLightFrame = -1, m_AutoAdmissionFrame = -1;
+        int m_StagingLightId;
         int m_MultiLightCount, m_MultiResolution, m_MultiQtsmSlices, m_MultiMeshSlices;
         int m_MultiBakeFrame = -1, m_MultiBakedSlices, m_NextMultiLight;
         bool m_BakedMultiLight;
-        uint m_QtsmProjectGroupSize;
 
         Light[] GetSceneLights()
         {
@@ -530,44 +504,6 @@ namespace GaussianSplatting.Runtime
                 else state.QtsmBase = sliceBase;
                 sliceBase += state.SliceCount;
             }
-        }
-
-        bool AllocateMultiQtsmTextures(int res, int slices)
-        {
-            var desc = new RenderTextureDescriptor(res, res, m_QtsmFormat, 0)
-            {
-                dimension = TextureDimension.Tex2DArray, volumeDepth = slices, enableRandomWrite = true, msaaSamples = 1
-            };
-            RenderTexture crossings = null, meta = null;
-            if (!EnsureQtsmTexture(ref crossings, "GS_QtsmCrossings", desc) ||
-                !EnsureQtsmTexture(ref meta, "GS_QtsmMeta", desc))
-            {
-                ReleaseTexture(ref crossings);
-                ReleaseTexture(ref meta);
-                return false;
-            }
-            m_QtsmCrossingsRT = crossings;
-            m_QtsmMetaRT = meta;
-            return true;
-        }
-
-        void CopyMultiQtsmSlices(CommandBuffer cmd, RenderTexture crossings, RenderTexture meta, int from, int to, int count)
-        {
-            for (int slice = 0; slice < count; slice++)
-            {
-                cmd.CopyTexture(crossings, from + slice, 0, m_QtsmCrossingsRT, to + slice, 0);
-                cmd.CopyTexture(meta, from + slice, 0, m_QtsmMetaRT, to + slice, 0);
-            }
-        }
-
-        void ReleaseRetiredQtsmTextures()
-        {
-            foreach (var retired in m_RetiredQtsmTextures)
-            {
-                var texture = retired;
-                ReleaseTexture(ref texture);
-            }
-            m_RetiredQtsmTextures.Clear();
         }
 
         bool HasPendingQtsmSlices()
