@@ -336,9 +336,11 @@ namespace GaussianSplatting.Editor
             StateField("state PublishedFit.CascadeOverlap", "PublishedFit", "CascadeOverlap", _ => 0.2f);
             // Published evaluates MeshValid when QtsmBase < 0.
             StateField("state QtsmBase<0 MeshValid", "QtsmBase", null, _ => -1);
-            Set(states.GetValue(0), "QtsmBase", -1);
+            object meshState = states.GetValue(0);
+            Set(meshState, "QtsmBase", -1);
+            states.SetValue(meshState, 0);
             StateField("state MeshValid (QtsmBase<0)", "MeshValid", null, _ => true);
-            Set(states.GetValue(0), "QtsmBase", 0);
+            states.SetValue(state, 0);
 
             var oldPos = light.transform.position;
             probe.Sensitive("light transform", () => light.transform.position = oldPos + Vector3.forward, () => light.transform.position = oldPos);
@@ -602,12 +604,13 @@ namespace GaussianSplatting.Editor
             blendSkinned.sharedMesh = blendMesh;
             blendSkinned.localBounds = new Bounds(Vector3.zero, Vector3.one * 2f);
             blendSkinned.shadowCastingMode = ShadowCastingMode.On;
-            probe.ResetFrameCache();
-            int blendHash0 = probe.Collect(blendSkinned);
-            Require(!probe.Untracked, "skinned caster with blend shapes must be tracked");
+            // Keep the live blend caster out of the bone cache under test for pruning below.
+            var blendProbe = new CasterProbe();
+            int blendHash0 = blendProbe.Collect(blendSkinned);
+            Require(!blendProbe.Untracked, "skinned caster with blend shapes must be tracked");
             blendSkinned.SetBlendShapeWeight(0, 75f);
-            probe.ResetFrameCache();
-            int blendHash75 = probe.Collect(blendSkinned);
+            blendProbe.ResetFrameCache();
+            int blendHash75 = blendProbe.Collect(blendSkinned);
             Require(blendHash75 != blendHash0, "blend shape weight change did not change pose hash");
 
             probe.ResetFrameCache();
