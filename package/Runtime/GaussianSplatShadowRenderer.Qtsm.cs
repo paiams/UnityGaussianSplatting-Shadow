@@ -21,7 +21,10 @@ namespace GaussianSplatting.Runtime
         const int kQtsmGroupSize = 256;
 
         RenderTexture m_QtsmCrossingsRT, m_QtsmMetaRT, m_QtsmMeshDepthRT, m_QtsmMeshDepthFaceRT;
+        // Legacy field kept until cleanup; ShadowQtsmResources.HasMeshDepth replaced its readers, leaving it write-only.
+#pragma warning disable CS0414
         bool m_QtsmHasMeshDepth, m_LoggedQtsmFallback;
+#pragma warning restore CS0414
         GraphicsFormat m_QtsmFormat;
         ComputeShader m_QuantileShadowCS, m_CheckedQtsmShader;
         bool m_CheckedQtsmSupport;
@@ -40,20 +43,8 @@ namespace GaussianSplatting.Runtime
         uint m_LoggedQtsmOverflowMask;
         int m_QtsmOverflowGeneration;
 
-        ShadowBackendMode EffectiveShadowBackendMode
-        {
-            get
-            {
-                if (shadowBackendMode != ShadowBackendMode.QuantileTransmittance) return ShadowBackendMode.StochasticDepth;
-                if (EnsureQtsmCompute()) return ShadowBackendMode.QuantileTransmittance;
-                if (!m_LoggedQtsmFallback)
-                {
-                    Debug.LogWarning("QTSM compute kernels or texture formats unavailable. Using Stochastic Depth.", this);
-                    m_LoggedQtsmFallback = true;
-                }
-                return ShadowBackendMode.StochasticDepth;
-            }
-        }
+        // EffectiveShadowBackendMode and EffectiveResolution moved to GaussianSplatShadowRenderer.cs (routed through
+        // ShadowQtsmResources). The definitions below are legacy, no longer called, and are removed during cleanup.
 
         bool EnsureQtsmCompute()
         {
@@ -87,11 +78,6 @@ namespace GaussianSplatting.Runtime
         // Bound the per-pixel QTSM work in a six-face bake on large scenes.
         int EffectiveQtsmMaxSplatsPerTile => m_TotalSplats <= 1_000_000 ? 1024 :
             m_TotalSplats <= kQtsmLargeSceneSplatCount ? 512 : 256;
-
-        int EffectiveResolution => EffectiveShadowBackendMode == ShadowBackendMode.StochasticDepth ? shadowCubemapResolution :
-            (Mathf.Clamp(shadowCubemapResolution, 64,
-                m_TotalSplats > kQtsmLargeSceneSplatCount || m_QtsmFormat == GraphicsFormat.R32G32B32A32_SFloat ? 512 : 1024) +
-                kQtsmTileSize - 1) / kQtsmTileSize * kQtsmTileSize;
 
         private static void ReleaseTexture(ref RenderTexture rt)
         {
@@ -193,27 +179,7 @@ namespace GaussianSplatting.Runtime
             });
         }
 
-        private bool BakeQuantileFaces(CommandBuffer cmd, bool hasMeshCasters)
-        {
-            int res = EffectiveResolution;
-            var desc = new RenderTextureDescriptor(res, res, m_QtsmFormat, 0)
-            {
-                dimension = TextureDimension.Tex2DArray, volumeDepth = 6, enableRandomWrite = true, msaaSamples = 1
-            };
-            if (!EnsureQtsmTexture(ref m_QtsmCrossingsRT, "GS_QtsmCrossings", desc) ||
-                !EnsureQtsmTexture(ref m_QtsmMetaRT, "GS_QtsmMeta", desc)) return false;
-            m_QtsmHasMeshDepth = hasMeshCasters && ResolveMeshShadowCasterShader();
-            if (!EnsureMeshDepthTextures(res, m_QtsmHasMeshDepth ? 6 : 0)) return false;
-
-            PrepareQtsmDispatch(cmd, res);
-            float near = GetEffectiveNearPlane(), far = GetEffectiveFarPlane();
-            var projection = Matrix4x4.Perspective(90f, 1f, near, far);
-            cmd.SetGlobalFloat(s_LightNearPlaneID_Main, near);
-            cmd.SetGlobalFloat(s_LightFarPlaneID_Main, far);
-            for (int face = 0; face < 6; face++)
-                DispatchQtsmSlice(cmd, res, face, new ShadowProjection(GetLightViewMatrix((CubemapFace)face), projection, near, far));
-            return true;
-        }
+        // BakeQuantileFaces moved to GaussianSplatShadowRenderer.cs (ShadowQtsmResources.EnsureSingleTargets/PrepareDispatch/DispatchSlice).
 
         private bool EnsureMeshDepthTextures(int res, int slices)
         {

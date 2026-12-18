@@ -13,17 +13,9 @@ namespace GaussianSplatting.Runtime
 {
     public partial class GaussianSplatShadowRenderer : MonoBehaviour
     {
-        private void DrawMeshFaces(CommandBuffer cmd, RenderTexture shadowCubemap, bool quantile, bool restoreInvertCulling)
-        {
-            if (!EnsureMeshCasterMaterial()) return;
-            var rawLightProj = Matrix4x4.Perspective(90f, 1f, GetEffectiveNearPlane(), GetEffectiveFarPlane());
-            // Cubemap face views have the opposite handedness of a regular camera view.
-            cmd.SetInvertCulling(true);
-            cmd.SetGlobalInteger(s_QtsmLinearDepthEncodingID, 0);
-            for (int i = 0; i < 6; ++i)
-                DrawMeshSlice(cmd, shadowCubemap, i, quantile, GetLightViewMatrixForFace((CubemapFace)i), rawLightProj);
-            cmd.SetInvertCulling(restoreInvertCulling);
-        }
+        // Legacy mesh-caster implementation, superseded by ShadowMeshCasterTracker and removed during cleanup.
+        // DrawMeshFaces moved to GaussianSplatShadowRenderer.cs; production paths no longer call these members, and the
+        // characterization probe still reaches CollectLightMeshCasters(Renderer[], Bounds, out int) by reflection.
 
         private bool EnsureMeshCasterMaterial()
         {

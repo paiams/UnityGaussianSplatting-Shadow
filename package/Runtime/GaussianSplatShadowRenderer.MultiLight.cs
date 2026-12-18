@@ -126,7 +126,10 @@ namespace GaussianSplatting.Runtime
         Light[] m_SceneLights;
         Renderer[] m_SceneMeshRenderers;
         int m_SceneLightFrame = -1, m_SceneMeshFrame = -1, m_AutoAdmissionFrame = -1;
+        // m_RetiredQtsmFrame is legacy (ShadowQtsmResources tracks the retirement frame); removed during cleanup.
+#pragma warning disable CS0414
         int m_StagingLightId, m_RetiredQtsmFrame = -1;
+#pragma warning restore CS0414
         int m_MultiLightCount, m_MultiResolution, m_MultiQtsmSlices, m_MultiMeshSlices;
         int m_MultiBakeFrame = -1, m_MultiBakedSlices, m_NextMultiLight;
         bool m_BakedMultiLight;
@@ -220,7 +223,7 @@ namespace GaussianSplatting.Runtime
             System.Action beforeBake, System.Action afterBake, Camera referenceCamera)
         {
             int frame = Time.renderedFrameCount;
-            if (m_RetiredQtsmFrame != frame) ReleaseRetiredQtsmTextures();
+            Qtsm.ReleaseRetiredIfNewFrame(frame);
 
             referenceCamera = ResolvePrimaryReferenceCamera(referenceCamera);
             AdmitMultiLights(referenceCamera);
@@ -234,7 +237,7 @@ namespace GaussianSplatting.Runtime
             if (enteringMultiLight)
             {
                 CleanupShadowCubemap();
-                ReleaseQtsmResources();
+                Qtsm.Release();
                 CleanupTransientBuffers();
                 m_MultiLightCount = m_NextMultiLight = m_StagingLightId = 0;
                 m_MultiBakeFrame = -1;
@@ -257,46 +260,25 @@ namespace GaussianSplatting.Runtime
             if (qtsmSlices > 0 && !CanAllocateShadowBuffers(true)) return false;
             if (qtsmSlices == 0 && m_MultiQtsmSlices > 0) CleanupTransientBuffers();
 
-            int maxRes = qtsmSlices > 6 ? (m_QtsmFormat == GraphicsFormat.R32G32B32A32_SFloat ? 256 : 512) : 1024;
-            if (qtsmSlices > 0 && m_TotalSplats > kQtsmLargeSceneSplatCount) maxRes = Mathf.Min(maxRes, 512);
-            int res = (Mathf.Clamp(shadowCubemapResolution, 64, maxRes) + kQtsmTileSize - 1) / kQtsmTileSize * kQtsmTileSize;
+            int res = Qtsm.MultiLightResolution(shadowCubemapResolution, qtsmSlices, m_TotalSplats);
             bool canCopySlices = (SystemInfo.copyTextureSupport & CopyTextureSupport.Basic) != 0;
+            // Read mesh-depth state before EnsureMeshDepthTextures recreates it.
             bool resetMesh = enteringMultiLight || meshSlices != m_MultiMeshSlices || res != m_MultiResolution ||
-                (meshSlices > 0 && (!m_QtsmMeshDepthRT || !m_QtsmMeshDepthRT.IsCreated()));
-            if (!EnsureMeshDepthTextures(res, meshSlices)) return false;
+                (meshSlices > 0 && !Qtsm.IsMeshDepthCreated);
+            if (!Qtsm.EnsureMeshDepthTextures(res, meshSlices)) return false;
 
-            var oldCrossings = m_QtsmCrossingsRT;
-            var oldMeta = m_QtsmMetaRT;
-            bool resetQtsm = enteringMultiLight || res != m_MultiResolution ||
-                !oldCrossings || !oldCrossings.IsCreated() || !oldMeta || !oldMeta.IsCreated() ||
-                oldCrossings.graphicsFormat != m_QtsmFormat;
-            bool replaceQtsm = qtsmSlices > 0 &&
-                (resetQtsm || qtsmSlices != m_MultiQtsmSlices || oldCrossings.volumeDepth != qtsmSlices + stagingSlices);
-            if (replaceQtsm)
-            {
-                if (!AllocateMultiQtsmTextures(res, qtsmSlices + stagingSlices)) return false;
-                resetQtsm |= !canCopySlices;
-            }
-            if (qtsmSlices == 0)
-            {
-                m_QtsmCrossingsRT = null;
-                m_QtsmMetaRT = null;
-            }
-            if (replaceQtsm || qtsmSlices == 0)
-            {
-                // Recorded copies and earlier cameras may still read the old textures this frame.
-                if (oldCrossings) m_RetiredQtsmTextures.Add(oldCrossings);
-                if (oldMeta) m_RetiredQtsmTextures.Add(oldMeta);
-                m_RetiredQtsmFrame = frame;
-            }
+            // Allocates replacement crossings/meta arrays and retires replaced or dropped ones until a later frame.
+            if (!Qtsm.EnsureMultiTargets(res, qtsmSlices, stagingSlices, m_MultiQtsmSlices,
+                    enteringMultiLight || res != m_MultiResolution, canCopySlices, frame,
+                    out bool resetQtsm, out bool replaceQtsm))
+                return false;
 
             bool geometryChanged = qtsmSlices > 0 && HasSharedDataChanged();
             m_SharedDataDirty |= geometryChanged;
             bool splatsChanged = geometryChanged || (qtsmSlices > 0 && HaveSplatTransformsChanged());
             bool bakeChanged = m_LightDirty || splatsChanged ||
                 !CasterParams.Equals(m_PreviousCasterParams) || shadowAlphaCutoff != m_PreviousAlpha;
-            bool meshShaderChanged = castMeshes && (!m_MeshShadowCasterMaterial ||
-                m_MeshShadowCasterMaterial.shader != ResolveMeshShadowCasterShader());
+            bool meshShaderChanged = castMeshes && m_MeshCasterTracker.BakedShader != ResolveMeshShadowCasterShader();
 
             (m_MultiLights, m_PreviousMultiLights) = (m_PreviousMultiLights, m_MultiLights);
             int directionalIndex = -1, previousCount = m_MultiLightCount;
@@ -356,10 +338,11 @@ namespace GaussianSplatting.Runtime
                     if (replaceQtsm)
                     {
                         int completedSlices = state.QtsmSlicesRemaining > 0 ? state.SliceCount - state.QtsmSlicesRemaining : 0;
-                        CopyMultiQtsmSlices(cmd, oldCrossings, oldMeta, state.QtsmBase, state.QtsmBase,
+                        // Copy retained slices from the arrays retired by EnsureMultiTargets into the replacements.
+                        Qtsm.CopyPreviousSlices(cmd, state.QtsmBase, state.QtsmBase,
                             state.Published ? state.SliceCount : completedSlices);
                         if (state.StagingInProgress)
-                            CopyMultiQtsmSlices(cmd, oldCrossings, oldMeta, m_MultiQtsmSlices, qtsmSlices, completedSlices);
+                            Qtsm.CopyPreviousSlices(cmd, m_MultiQtsmSlices, qtsmSlices, completedSlices);
                     }
                     // Changes during a bake schedule the next cycle without changing its current projection.
                     var targetFit = state.QtsmSlicesRemaining > 0 ? state.PendingFit : state.PublishedFit;
@@ -419,7 +402,7 @@ namespace GaussianSplatting.Runtime
                         recorded = true;
                         if (m_SharedDataDirty) DispatchSharedDataKernel(cmd, true);
                         m_SharedDataDirty = false;
-                        PrepareQtsmDispatch(cmd, res);
+                        Qtsm.PrepareDispatch(cmd, res, m_TotalSplats, m_SharedLightDataBuffer, shadowAlphaCutoff, shadowMinOpacity, CasterParams);
                         qtsmPrepared = true;
                     }
 
@@ -434,7 +417,9 @@ namespace GaussianSplatting.Runtime
                     while (budget > 0 && state.QtsmSlicesRemaining > 0)
                     {
                         int slice = state.SliceCount - state.QtsmSlicesRemaining;
-                        DispatchQtsmSlice(cmd, res, destination + slice, state.GetSlice(slice, state.PendingFit));
+                        var projection = state.GetSlice(slice, state.PendingFit);
+                        Qtsm.DispatchSlice(cmd, res, destination + slice, projection.View, projection.RawProjection,
+                            projection.Near, projection.Far, m_SplatRenderersScratch, m_TotalSplats);
                         --state.QtsmSlicesRemaining;
                         --budget;
                         ++m_MultiBakedSlices;
@@ -443,7 +428,7 @@ namespace GaussianSplatting.Runtime
                     {
                         if (stage)
                         {
-                            CopyMultiQtsmSlices(cmd, m_QtsmCrossingsRT, m_QtsmMetaRT, qtsmSlices, state.QtsmBase, state.SliceCount);
+                            Qtsm.CopyCurrentSlices(cmd, qtsmSlices, state.QtsmBase, state.SliceCount);
                             m_StagingLightId = 0;
                         }
                         state.MeshValid &= state.PublishedFit.Matches(state.PendingFit);
@@ -456,13 +441,13 @@ namespace GaussianSplatting.Runtime
 
                 if (castMeshes)
                 {
-                    var sceneRenderers = GetSceneMeshRenderers();
+                    // The tracker caches the scene renderer query per rendered frame, as the former shared array did.
                     for (int i = 0; i < m_MultiLightCount; i++)
                     {
                         ref var state = ref m_MultiLights[i];
-                        CollectLightMeshCasters(sceneRenderers, GetMultiLightBounds(state), out int meshHash);
+                        m_MeshCasterTracker.Collect(GetMultiLightBounds(state), meshShadowCasterLayers, out int meshHash);
                         bool trackedChange = !state.MeshValid || state.MeshHash != meshHash;
-                        if (!trackedChange && !m_HasUntrackedDynamicMeshCasters && !forceCubemapRenderForDebug) continue;
+                        if (!trackedChange && !m_MeshCasterTracker.HasUntrackedDynamic && !forceCubemapRenderForDebug) continue;
                         if (!recorded)
                         {
                             beforeBake?.Invoke();
@@ -480,7 +465,7 @@ namespace GaussianSplatting.Runtime
                 if (recorded) afterBake?.Invoke();
             }
 
-            m_QtsmHasMeshDepth = meshSlices > 0;
+            Qtsm.SetHasMeshDepth(meshSlices > 0);
             m_PreviousBackend = ShadowBackendMode.QuantileTransmittance;
             m_LightDirty = false;
             m_ShadowMapValid = true;
@@ -626,7 +611,7 @@ namespace GaussianSplatting.Runtime
 
         void DrawMultiLightMeshDepth(CommandBuffer cmd, MultiLightState state, bool restoreInvertCulling)
         {
-            if (!EnsureMeshCasterMaterial()) return;
+            if (!m_MeshCasterTracker.EnsureMaterial(ResolveMeshShadowCasterShader())) return;
             cmd.SetInvertCulling(state.Type == LightType.Point);
             cmd.SetGlobalInteger(s_QtsmLinearDepthEncodingID, state.Type == LightType.Directional ? 1 : 0);
             for (int slice = 0; slice < state.SliceCount; slice++)
@@ -634,7 +619,9 @@ namespace GaussianSplatting.Runtime
                 var projection = state.GetSlice(slice, state.PublishedFit);
                 cmd.SetGlobalFloat(s_LightNearPlaneID_Main, projection.Near);
                 cmd.SetGlobalFloat(s_LightFarPlaneID_Main, projection.Far);
-                DrawMeshSlice(cmd, null, state.MeshBase + slice, true, projection.View, projection.RawProjection);
+                // Mesh-depth array slice owned by ShadowQtsmResources (staged through the depth face copy when supported).
+                m_MeshCasterTracker.DrawSlice(cmd, new ShadowMeshCasterTarget(Qtsm.MeshDepth, state.MeshBase + slice, Qtsm.MeshDepthFace),
+                    projection.View, projection.RawProjection);
             }
             cmd.SetInvertCulling(restoreInvertCulling);
         }
