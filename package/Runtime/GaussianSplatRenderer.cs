@@ -97,6 +97,7 @@ namespace GaussianSplatting.Runtime
         int m_SceneVersion;
 #if UNITY_EDITOR
         readonly HashSet<Camera> m_RenderedSceneViews = new();
+        internal (GraphicsBuffer distances, GraphicsBuffer indices) EditorSortBuffers => (m_GpuSortDistances, m_GpuSortKeys);
 #endif
 
         [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential, Size = 16)]
@@ -327,9 +328,14 @@ namespace GaussianSplatting.Runtime
             // note: view compute kernel still needs valid bindings,
             // even when it does not write sort keys
             int sortCount = sorting ? m_SplatCount : 1;
-            if (m_GpuView != null && m_GpuView.count == m_SplatCount &&
-                m_GpuSortKeys.count == sortCount && (m_SorterArgs.resources.altBuffer != null) == sorting)
-                return;
+            // Sort and draw consume only the active prefix. Keep a bounded tail across small
+            // LOD changes, but release it on large evictions or a transparency mode switch.
+            if (m_GpuView != null && (m_SorterArgs.resources.altBuffer != null) == sorting)
+            {
+                int spare = m_GpuView.count - m_SplatCount;
+                if (spare >= 0 && spare <= (sorting ? Math.Min(m_SplatCount, 262144) : 0))
+                    return;
+            }
             DisposeSplatBuffers();
             try
             {

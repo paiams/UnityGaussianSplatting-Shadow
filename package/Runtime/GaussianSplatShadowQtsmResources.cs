@@ -72,7 +72,7 @@ namespace GaussianSplatting.Runtime
         GraphicsFormat m_Format;
         int m_ClearFaceKernel, m_ProjectAndCountKernel, m_PrefixSumBlocksKernel, m_PrefixSumBlockTotalsKernel;
         int m_AddBlockOffsetsKernel, m_ScatterTilesKernel, m_EvaluateFaceKernel, m_SharedKernel;
-        uint m_ProjectGroupSize;
+        uint m_ProjectGroupSize, m_SharedGroupSize;
 
         RenderTexture m_Crossings, m_Meta, m_MeshDepth, m_MeshDepthFace;
         RenderTexture m_PreviousCrossings, m_PreviousMeta;
@@ -83,9 +83,9 @@ namespace GaussianSplatting.Runtime
         GraphicsBuffer m_ProjectedSplatsBuffer, m_TileCountsBuffer, m_TileOffsetsBuffer, m_TileCursorsBuffer;
         GraphicsBuffer m_BlockSumsBuffer, m_TileSplatIdsBuffer, m_WideSplatIdsBuffer, m_CountersBuffer;
 
-        bool m_Dispatched, m_OverflowReadbackPending, m_ClearOverflowOnNextSlice;
+        bool m_OverflowReadbackPending, m_ClearOverflowOnNextSlice;
         uint m_LoggedOverflowMask;
-        int m_OverflowGeneration, m_OverflowTotalSplats;
+        int m_OverflowGeneration, m_DispatchedSplats;
 
         internal ShadowQtsmResources(Object owner) => m_Owner = owner;
 
@@ -96,6 +96,8 @@ namespace GaussianSplatting.Runtime
         /// <summary>Resolved QTSM compute shader (named Compute to avoid hiding UnityEngine.Shader).</summary>
         internal ComputeShader Compute => m_Compute;
         internal int SharedKernel => m_SharedKernel;
+        internal uint ProjectGroupSize => m_ProjectGroupSize;
+        internal uint SharedGroupSize => m_SharedGroupSize;
         internal GraphicsFormat Format => m_Format;
         internal RenderTexture Crossings => m_Crossings;
         internal RenderTexture Meta => m_Meta;
@@ -109,7 +111,7 @@ namespace GaussianSplatting.Runtime
         // Guard-test views.
         internal int RetiredTextureCount => m_RetiredTextures.Count;
         internal int OverflowGeneration => m_OverflowGeneration;
-        internal bool IsDispatchPendingReadback => m_Dispatched;
+        internal bool IsDispatchPendingReadback => m_DispatchedSplats > 0;
         internal bool IsOverflowReadbackPending => m_OverflowReadbackPending;
         internal bool HasBuffers => m_CountersBuffer != null;
 
@@ -164,6 +166,7 @@ namespace GaussianSplatting.Runtime
             m_CheckedSupport = true;
             m_CheckedShader = cs;
             m_Compute = null;
+            m_ProjectGroupSize = m_SharedGroupSize = 0;
             if (!cs || !SystemInfo.supportsComputeShaders || !SystemInfo.supports2DArrayTextures) return false;
 
             if (!TrySelectFormat(IsLoadStoreSampleSupported, out m_Format) ||
@@ -177,6 +180,9 @@ namespace GaussianSplatting.Runtime
                 !TryFindSupportedKernel(cs, "CSQtsmEvaluateFace", out m_EvaluateFaceKernel))
                 return false;
 
+            cs.GetKernelThreadGroupSizes(m_ProjectAndCountKernel, out m_ProjectGroupSize, out _, out _);
+            cs.GetKernelThreadGroupSizes(m_SharedKernel, out m_SharedGroupSize, out _, out _);
+            if (m_ProjectGroupSize == 0 || m_SharedGroupSize == 0) return false;
             m_Compute = cs;
             becameSupported = true;
             return true;
@@ -404,7 +410,6 @@ namespace GaussianSplatting.Runtime
             EnsureBuffer(ref m_WideSplatIdsBuffer, MaxWideSplats);
             EnsureBuffer(ref m_CountersBuffer, 4);
             var cs = m_Compute;
-            cs.GetKernelThreadGroupSizes(m_ProjectAndCountKernel, out m_ProjectGroupSize, out _, out _);
             cmd.SetComputeIntParam(cs, Ids.MaxProjectedSplats, totalSplats);
             cmd.SetComputeIntParam(cs, Ids.TilesX, tiles);
             cmd.SetComputeIntParam(cs, Ids.TilesY, tiles);
@@ -468,7 +473,7 @@ namespace GaussianSplatting.Runtime
             cmd.SetComputeFloatParam(cs, Ids.LightFarPlane, far);
             cmd.SetComputeIntParam(cs, Ids.ResetOverflow, m_ClearOverflowOnNextSlice ? 1 : 0);
             m_ClearOverflowOnNextSlice = false;
-            m_Dispatched = true;
+            m_DispatchedSplats = totalSplats;
             cmd.DispatchCompute(cs, m_ClearFaceKernel, blocks, 1, 1);
             int offset = 0;
             foreach (var gs in splatRenderers)
@@ -495,16 +500,13 @@ namespace GaussianSplatting.Runtime
         /// The callback is ignored after <see cref="Release"/>/<see cref="ReleaseBuffers"/> (generation bump) or once the
         /// owner object is destroyed. The next dispatched slice asks the shader to reset its overflow flags.
         /// </summary>
-        internal void PollOverflow(int totalSplats)
+        internal void PollOverflow()
         {
-            m_OverflowTotalSplats = totalSplats;
-            if (!m_Dispatched || m_OverflowReadbackPending) return;
-            if (m_CountersBuffer == null || !m_CountersBuffer.IsValid())
-            {
-                m_Dispatched = false;
-                return;
-            }
-            m_Dispatched = false;
+            if (!IsDispatchPendingReadback || m_OverflowReadbackPending) return;
+            // Keep both warning caps tied to the last dispatch, even if streaming changes the count.
+            int totalSplats = m_DispatchedSplats;
+            m_DispatchedSplats = 0;
+            if (m_CountersBuffer == null || !m_CountersBuffer.IsValid()) return;
             m_OverflowReadbackPending = true;
             m_ClearOverflowOnNextSlice = true;
             int generation = m_OverflowGeneration;
@@ -525,7 +527,7 @@ namespace GaussianSplatting.Runtime
                     if ((newFlags & 1u) != 0u) message += $"\n- per-tile splat cap exceeded ({perTileCap})";
                     if ((newFlags & 2u) != 0u) message += $"\n- face reference cap exceeded ({MaxFaceRefs})";
                     if ((newFlags & 4u) != 0u) message += $"\n- wide-splat cap exceeded ({MaxWideSplats})";
-                    if ((newFlags & 8u) != 0u) message += $"\n- projected splat cap exceeded ({m_OverflowTotalSplats})";
+                    if ((newFlags & 8u) != 0u) message += $"\n- projected splat cap exceeded ({totalSplats})";
                     Debug.LogWarning(message, m_Owner);
                     m_LoggedOverflowMask |= newFlags;
                 }
@@ -554,7 +556,7 @@ namespace GaussianSplatting.Runtime
             m_WideSplatIdsBuffer = null;
             m_CountersBuffer?.Dispose();
             m_CountersBuffer = null;
-            m_Dispatched = false;
+            m_DispatchedSplats = 0;
             m_ClearOverflowOnNextSlice = false;
             m_OverflowReadbackPending = false;
             m_LoggedOverflowMask = 0u;

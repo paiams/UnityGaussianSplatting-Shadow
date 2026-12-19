@@ -94,7 +94,7 @@
 
 ### 축 3. (선택 확장) 로우폴리 Collision Proxy 자동 생성 보조
 - 기본은 수동 프리미티브(Box/Plane/Ramp) 또는 스캔 툴에서 동시 추출된 Decimated 메시를 `MeshCollider`로 사용.
-- 필요 시 이미 학습된 `.ply` / `.spz`만 있을 때 **불투명 스플랫 복셀화 또는 멀티뷰 Depth → 로우폴리 `MeshCollider`**를 Unity 에디터에서 바로 생성하는 보조 유틸리티 확장.
+- 이미 학습된 `.ply` / `.spz`만 있을 때는 에디터의 **Create Collision Proxy**로 스플랫 중심을 복셀화해 정적 `MeshCollider`를 만든다. 멀티뷰 깊이 복원은 사용하지 않는다.
 
 ---
 
@@ -127,11 +127,14 @@
 
 ### Phase 3 — 실내 보행과 Collision Proxy 자동 추출기 ("Drop-in Unity 3DGS Hybrid Game Toolkit" 완성)
 - [실내 보행 도구](../package/Samples~/IndoorWalk/README.md)로 단층 바닥을 추정하고 로컬 Gaussian PLY에서 편집 가능한 장애물 상자를 생성한다. 계단, 복층과 촬영되지 않은 출구에는 별도 충돌 설정이 필요하다.
-- `.ply` / `.spz`에서 불투명 스플랫 복셀화 또는 멀티뷰 Depth 기반 로우폴리 `MeshCollider`를 원클릭 생성하는 에디터 툴.
+- `.ply` / `.spz` 로딩이 끝난 렌더러 하나를 선택한 뒤 **Tools → Gaussian Splats → Create Collision Proxy**를 실행한다. 생성한 메시의 출입구와 바닥을 직접 확인한다. [충돌 메시와 보행 검사 범위](./indoor-walk.md)
 - **Scene Setup Wizard**: `Tools → Gaussian Splats → Scene Setup Wizard`에서 씬 진단, 스플랫 렌더러 생성/소스 지정, 섀도우 렌더러 생성, 자동 광원 탐색 설정, Light & Probe Auto-Extractor 실행을 한 창에서 처리.
 
 ### Phase 4 (중장기) — 대규모 게임 스테이지 확장
 - `.sog` / glTF `KHR_gaussian_splatting` 표준 포맷 및 청크/LOD 스트리밍 지원 검토 (기존 정적 QTSM 캐시 + 동적 메시 뎁스 분리 구조와 결합).
   - 기본 `.sog`(v1~v3 번들) 및 glTF/GLB 기본 로더, SPZ v4 확장 레코드 파싱 구현됨.
   - 기본 스트리밍/LOD 컨트롤러 `GaussianSplatStreamingVolume` 구현됨(청크 예산, 거리 하이스테리시스, 그림자 인식 우선순위). [문서](./streaming-lod.md)
-  - 남은 항목: SOG WebP 선택 의존성 정리, 실제 대형 스캔 벤치마크, 단일 정렬 GPU 버퍼 기반 스트리밍.
+  - `Sorted Blended` 모드는 활성 청크의 뷰 데이터를 모아 하나의 인덱스 범위로 정렬한다. 작은 청크가 빠지면 공유 버퍼를 제한적으로 재사용하며, 원본 데이터는 렌더러별로 보관한다.
+  - **Create Streaming Demo**와 [PLY 공간 분할 도구](../tools/split-gaussian-ply.py)를 추가했다. Bicycle 스캔 6,131,954개를 105개 청크로 나누고 예산 축소, 공유 정렬, 전량 해제를 확인했다. [SOG WebP](./sog-webp.md)는 선택 의존성이다.
+  - [라이선스가 있는 Windows 환경의 통합 검사](./unity-gates.md)는 로컬 명령과 수동 실행용 워크플로를 제공한다. GPU 러너는 기본 비활성 상태로 둔다.
+  - 남은 측정: 카메라 이동 중 프레임 시간과 최대 GPU 메모리, 여러 광원에서의 스트리밍 비용.

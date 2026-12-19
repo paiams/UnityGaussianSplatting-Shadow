@@ -5,7 +5,7 @@ This document estimates GPU memory for splat rendering and Compute Tile QTSM sha
 - **Measured** values come from the benchmark tables in [readme.md](../readme.md#performance--platform-support).
 - **Derived** values are computed from buffer strides, texture formats, and caps in the source code. They are not profiler readings.
 
-Source references are relative to `package/Runtime/`. `MultiLight.cs`, `QtsmResources.cs`, and `MeshCasterTracker.cs` mean `GaussianSplatShadowRenderer.MultiLight.cs`, `GaussianSplatShadowQtsmResources.cs`, and `GaussianSplatShadowMeshCasterTracker.cs`. QTSM resource code formerly in `GaussianSplatShadowRenderer.Qtsm.cs` now lives in `GaussianSplatShadowQtsmResources.cs`. Line numbers match the source at the time of writing and may drift.
+Source references are relative to `package/Runtime/`. `MultiLight.cs`, `QtsmResources.cs`, and `MeshCasterTracker.cs` mean `GaussianSplatShadowRenderer.MultiLight.cs`, `GaussianSplatShadowQtsmResources.cs`, and `GaussianSplatShadowMeshCasterTracker.cs`. References to members use the defining file, not the caller.
 
 ---
 
@@ -34,17 +34,17 @@ Assumptions for the derived tables:
 
 | Component | Bytes | Source |
 | --- | ---: | --- |
-| Source data: position 12 + rotation/scale/opacity 12 + color 4 | 28 / splat | `GaussianSplatData.cs:28–31`, `GaussianSplatRenderer.cs:1101–1110` |
+| Source data: position 12 + rotation/scale/opacity 12 + color 4 | 28 / splat | `GaussianSplatData.cs:28–31`, `GaussianSplatRenderer.cs:CreateResources` |
 | Packed SH, degree 3 (15 coefficients) | 32 / splat | `GaussianUtils.cs:58` |
-| Shared view data | 40 / splat | `GaussianSplatRenderer.cs:95,336` |
-| Sort keys + distances | 8 / splat | `GaussianSplatRenderer.cs:337–338` |
+| Shared view data | 40 / splat | `GaussianSplatRenderer.cs:kGpuViewDataSize` |
+| Sort keys + distances | 8 / splat | `GaussianSplatRenderer.cs:EnsureSplatBuffers` |
 | Radix-sort alternate key + payload | 8 / splat | `GpuSorting.cs:58–59` |
 | Radix histograms `H` | 1,024 × (⌈N / 3,840⌉ + 4) | `GpuSorting.cs:51–61` |
-| QTSM shared light data | 44 / caster | `GaussianSplatShadowRenderer.cs:245,1377–1381` |
-| QTSM projected splats | 56 / caster | `Qtsm.cs:16,254` |
-| QTSM fixed tile buffers `T(R)` | see below | `Qtsm.cs:249–261` |
+| QTSM shared light data | 44 / caster | `GaussianSplatShadowRenderer.cs:kSharedLightDataStride` |
+| QTSM projected splats | 56 / caster | `QtsmResources.cs:ProjectedSplatStride` |
+| QTSM fixed tile buffers `T(R)` | see below | `QtsmResources.cs:PrepareDispatch` |
 
-Formulas, with `N` as the total active splat count:
+Formulas for a fresh allocation, with `N` as the total active splat count:
 
 ```text
 Sorted rendering           = 60N + 40N + 8N + 8N + H = 116N + H
@@ -53,7 +53,7 @@ T(R) = 4 × [3 × (R/8)² + 256 + 2,097,152 + 256 + 4] bytes
      ≈ 8.189 / 8.049 / 8.014 MiB at R = 1024 / 512 / 256
 ```
 
-`T(R)` covers the per-tile counts, offsets, and cursors, the 256 block sums, 2,097,152 tile references, 256 wide-splat IDs, and 4 counters. The non-QTSM stochastic-depth path allocates a 52-byte light view buffer instead of the 56-byte projected buffer (`GaussianSplatShadowRenderer.cs:244,1371–1374`).
+`T(R)` covers the per-tile counts, offsets, and cursors, the 256 block sums, 2,097,152 tile references, 256 wide-splat IDs, and 4 counters. The non-QTSM stochastic-depth path allocates a 52-byte light view buffer instead of the 56-byte projected buffer (`GaussianSplatShadowRenderer.cs:kLightViewDataStride`).
 
 | Splats | Sorted rendering (MiB) | Sorted + active QTSM bake (MiB) |
 | ---: | ---: | ---: |
@@ -64,9 +64,11 @@ T(R) = 4 × [3 × (R/8)² + 256 + 2,097,152 + 256 + 4] bytes
 | 10,000,000 | 1,108.8 | 2,070.5 |
 | 16,000,000 | 1,774.1 | 3,308.0 |
 
+After an eviction, Sorted Blended can retain a shared capacity `C` up to `N + min(N, 262144)` to avoid reallocating for small LOD changes. In that case the rendering subtotal is `60N + 56C + H(C)`. The sorter and draw still use `N`, and the last renderer releases these buffers.
+
 All figures are **derived**. Textures are excluded. Upstream estimates about 104 B/splat for degree-3 sorted rendering. The fork's 116 B/splat includes the alternate radix-sort buffers.
 
-The QTSM column is the peak while bake buffers are alive. When `releaseTransientBuffersWhenStatic` is enabled (default `false`), the bake buffers can be released after a static bake settles. The column is therefore not a steady-state residency claim for a static cache (`GaussianSplatShadowRenderer.cs:123,795`).
+The QTSM column is the peak while bake buffers are alive. When `releaseTransientBuffersWhenStatic` is enabled (default `false`), the bake buffers can be released after a static bake settles. The column is therefore not a steady-state residency claim for a static cache (`GaussianSplatShadowRenderer.cs:TickStaticBufferRelease`).
 
 ---
 
@@ -74,19 +76,19 @@ The QTSM column is the peak while bake buffers are alive. When `releaseTransient
 
 ### Light admission and slices
 
-Multi-light admission accepts at most **2 point lights** (6 slices each), **1 directional light** (2 cascades; requires a reference camera), and **4 spot lights** (1 slice each) (`MultiLight.cs:200–217`). All QTSM lights share one `Texture2DArray` pair: crossings and meta. The pair holds the published slices plus **staging slices** sized to the largest admitted QTSM light, which is 6 when any point light is admitted (`MultiLight.cs:245–256,274–277,550–565`).
+Multi-light admission accepts at most **2 point lights** (6 slices each), **1 directional light** (2 cascades; requires a reference camera), and **4 spot lights** (1 slice each) (`MultiLight.cs:AdmitLight`). All QTSM lights share one `Texture2DArray` pair: crossings and meta. The pair holds the published slices plus **staging slices** sized to the largest admitted QTSM light, which is 6 when any point light is admitted (`MultiLight.cs:EnsureAndBakeMultiLight`, `QtsmResources.cs:EnsureMultiTargets`).
 
 ### Resolution caps
 
 | Condition | Max face resolution | Source |
 | --- | ---: | --- |
-| Multi-light, published QTSM slices ≤ 6 | 1024 (RGBA16F or RGBA32F) | `MultiLight.cs:260` |
-| Multi-light, published QTSM slices > 6, RGBA16F | 512 | `MultiLight.cs:260` |
-| Multi-light, published QTSM slices > 6, RGBA32F fallback | 256 | `MultiLight.cs:260` |
-| Any QTSM path, > 2.5M casters | 512 | `MultiLight.cs:261`, `Qtsm.cs:18,91–94` |
-| Legacy single-point QTSM, RGBA32F fallback | 512 | `Qtsm.cs:91–94` |
+| Multi-light, published QTSM slices ≤ 6 | 1024 (RGBA16F or RGBA32F) | `QtsmResources.cs:MultiLightResolution` |
+| Multi-light, published QTSM slices > 6, RGBA16F | 512 | `QtsmResources.cs:MultiLightResolution` |
+| Multi-light, published QTSM slices > 6, RGBA32F fallback | 256 | `QtsmResources.cs:MultiLightResolution` |
+| Any QTSM path, > 2.5M casters | 512 | `QtsmResources.cs:LargeSceneSplatCount`, `EffectiveResolution`, `MultiLightResolution` |
+| Legacy single-point QTSM, RGBA32F fallback | 512 | `QtsmResources.cs:EffectiveResolution` |
 
-RGBA16F (`R16G16B16A16_SFloat`) is preferred. RGBA32F is the fallback when the device cannot load/store RGBA16F (`Qtsm.cs:68–70`). Resolution is rounded up to a multiple of the 8-pixel tile.
+RGBA16F (`R16G16B16A16_SFloat`) is preferred. RGBA32F is the fallback when the device cannot load/store RGBA16F (`QtsmResources.cs:TrySelectFormat`). Resolution is rounded up to a multiple of the 8-pixel tile.
 
 ### Formula and table
 
@@ -94,7 +96,7 @@ RGBA16F (`R16G16B16A16_SFloat`) is preferred. RGBA32F is the fallback when the d
 MiB = R² × [2 × bytesPerTexel × (published + staging) + 4 × meshSlices] / 2²⁰
 ```
 
-The first term covers the crossings and meta arrays. The second covers the `R32_SFloat` mesh depth array, assuming mesh shadow casting is on for every light. The "with scratch" column adds one `R32_SFloat` mesh depth face and an assumed 4-byte depth/stencil buffer on the copy-capable path. Without `CopyTextureSupport.Basic | DifferentTypes`, the depth/stencil buffer is attached to the whole mesh depth array instead (`Qtsm.cs:218–238`).
+The first term covers the crossings and meta arrays. The second covers the `R32_SFloat` mesh depth array, assuming mesh shadow casting is on for every light. The "with scratch" column adds one `R32_SFloat` mesh depth face and an assumed 4-byte depth/stencil buffer on the copy-capable path. Without `CopyTextureSupport.Basic | DifferentTypes`, the depth/stencil buffer is attached to the whole mesh depth array instead (`QtsmResources.cs:EnsureMeshDepthTextures`).
 
 | Configuration | Crossings + meta | Mesh depth | Base total (MiB) | With scratch (MiB) |
 | --- | ---: | ---: | ---: | ---: |
@@ -115,15 +117,15 @@ Stochastic-depth cubemaps are a different backend. Each `D32` cube costs 6 × 4 
 | --- | ---: | --- | --- |
 | Splats per file | 1 – 16,000,000 | Load fails and sets `loadError` | `GaussianSplatData.cs:19–20` |
 | SH degree | 0 – 3 | Load fails | `GaussianSplatData.cs:21–22` |
-| Splats per object (view dispatch) | 65,535 × 1,024 = 67,107,840 | Camera splat pass skipped, error logged once | `GaussianSplatRenderer.cs:429–432` |
-| Shared view buffer | 40N ≤ `maxGraphicsBufferSize` | Same as above | `GaussianSplatRenderer.cs:436–439` |
-| Global sorted splats | 65,535 × 3,840 = 251,654,400 | Same as above | `GaussianSplatRenderer.cs:441–445` |
-| QTSM total casters | 65,535 × 256 = **16,776,960** | Shadow bake aborted, error logged | `GaussianSplatShadowRenderer.cs:274–275` |
-| QTSM projected buffer | 56N ≤ `maxGraphicsBufferSize` | Shadow bake aborted | `GaussianSplatShadowRenderer.cs:276–277` |
-| Stochastic-depth light view buffer | 52N ≤ `maxGraphicsBufferSize` | Shadow bake aborted | `GaussianSplatShadowRenderer.cs:276–277` |
-| QTSM per-tile splat cap | 1,024 (≤ 1M) / 512 (≤ 2.5M) / 256 | Overflow warning | `Qtsm.cs:88–89,180–189` |
-| QTSM tile references per face | 2,097,152 | Overflow warning | `Qtsm.cs:20,186` |
-| QTSM wide splats per face | 256 | Overflow warning | `Qtsm.cs:19,187` |
+| Splats per object (view dispatch) | 65,535 × 1,024 = 67,107,840 | Camera splat pass skipped, error logged once | `GaussianSplatRenderer.cs:GatherSplatsForCamera` |
+| Shared view buffer | 40N ≤ `maxGraphicsBufferSize` | Same as above | `GaussianSplatRenderer.cs:GatherSplatsForCamera` |
+| Global sorted splats | 65,535 × 3,840 = 251,654,400 | Same as above | `GaussianSplatRenderer.cs:GatherSplatsForCamera` |
+| QTSM total casters | 65,535 × 256 = **16,776,960** | Shadow bake aborted, error logged | `GaussianSplatShadowRenderer.cs:CanAllocateShadowBuffers` |
+| QTSM projected buffer | 56N ≤ `maxGraphicsBufferSize` | Shadow bake aborted | `GaussianSplatShadowRenderer.cs:CanAllocateShadowBuffers` |
+| Stochastic-depth light view buffer | 52N ≤ `maxGraphicsBufferSize` | Shadow bake aborted | `GaussianSplatShadowRenderer.cs:CanAllocateShadowBuffers` |
+| QTSM per-tile splat cap | 1,024 (≤ 1M) / 512 (≤ 2.5M) / 256 | Overflow warning | `QtsmResources.cs:MaxSplatsPerTile` |
+| QTSM tile references per face | 2,097,152 | Overflow warning | `QtsmResources.cs:MaxFaceRefs` |
+| QTSM wide splats per face | 256 | Overflow warning | `QtsmResources.cs:MaxWideSplats` |
 
 Shadows therefore cap the total scene at about 16.8M casters, well below the 251M limit for sorted rendering. QTSM overflow does not abort the bake. It logs a warning, and shadows may be incomplete in dense areas.
 
@@ -162,20 +164,20 @@ A multi-light benchmark should follow this protocol so its results can be compar
 
 | Topic | Location |
 | --- | --- |
-| Shadow buffer limit checks | `package/Runtime/GaussianSplatShadowRenderer.cs:261–284` |
-| Shadow compute buffer allocation (52 / 44 B strides) | `package/Runtime/GaussianSplatShadowRenderer.cs:244–245,1366–1382` |
-| Light admission, slice counts, resolution caps, staging | `package/Runtime/GaussianSplatShadowRenderer.MultiLight.cs:200–217,245–277` |
-| Multi-light crossings/meta allocation | `package/Runtime/GaussianSplatShadowRenderer.MultiLight.cs:550–567` |
+| Shadow buffer limit checks | `package/Runtime/GaussianSplatShadowRenderer.cs:CanAllocateShadowBuffers` |
+| Shadow compute buffer allocation (52 / 44 B strides) | `package/Runtime/GaussianSplatShadowRenderer.cs:EnsureGpuResourcesForCompute` |
+| Light admission, slice counts, resolution caps, staging | `package/Runtime/GaussianSplatShadowRenderer.MultiLight.cs:AdmitLight`, `EnsureAndBakeMultiLight` |
+| Multi-light crossings/meta allocation | `package/Runtime/GaussianSplatShadowQtsmResources.cs:EnsureMultiTargets` |
 | QTSM constants (56 B stride, 2.5M threshold, caps) | `package/Runtime/GaussianSplatShadowQtsmResources.cs:24–30` |
-| QTSM format selection | `package/Runtime/GaussianSplatShadowQtsmResources.cs:144–149` |
-| Per-tile cap and legacy resolution cap | `package/Runtime/GaussianSplatShadowQtsmResources.cs:125–130` |
-| Legacy bake textures and mesh depth textures | `package/Runtime/GaussianSplatShadowQtsmResources.cs:252–281` |
-| QTSM tile buffers `T(R)` | `package/Runtime/GaussianSplatShadowQtsmResources.cs:392–405` |
-| Overflow readback | `package/Runtime/GaussianSplatShadowQtsmResources.cs:498–534` |
-| View data stride (40 B) | `package/Runtime/GaussianSplatRenderer.cs:95` |
-| View and sort buffer allocation | `package/Runtime/GaussianSplatRenderer.cs:324–348` |
-| Camera gather limits | `package/Runtime/GaussianSplatRenderer.cs:403–456` |
-| Source buffer upload | `package/Runtime/GaussianSplatRenderer.cs:1101–1110` |
+| QTSM format selection | `package/Runtime/GaussianSplatShadowQtsmResources.cs:TrySelectFormat` |
+| Per-tile cap and legacy resolution cap | `package/Runtime/GaussianSplatShadowQtsmResources.cs:MaxSplatsPerTile`, `EffectiveResolution` |
+| Legacy bake textures and mesh depth textures | `package/Runtime/GaussianSplatShadowQtsmResources.cs:EnsureSingleTargets`, `EnsureMeshDepthTextures` |
+| QTSM tile buffers `T(R)` | `package/Runtime/GaussianSplatShadowQtsmResources.cs:PrepareDispatch` |
+| Overflow readback | `package/Runtime/GaussianSplatShadowQtsmResources.cs:PollOverflow` |
+| View data stride (40 B) | `package/Runtime/GaussianSplatRenderer.cs:kGpuViewDataSize` |
+| View and sort buffer allocation | `package/Runtime/GaussianSplatRenderer.cs:EnsureSplatBuffers` |
+| Camera gather limits | `package/Runtime/GaussianSplatRenderer.cs:GatherSplatsForCamera` |
+| Source buffer upload | `package/Runtime/GaussianSplatRenderer.cs:CreateResources` |
 | Source data layout and count/SH limits | `package/Runtime/GaussianSplatData.cs:17–31` |
 | Radix sort support buffers | `package/Runtime/GpuSorting.cs:48–61` |
 | Measured benchmarks | `readme.md`, section *Performance & Platform Support* |

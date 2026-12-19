@@ -1,0 +1,54 @@
+# SPDX-License-Identifier: MIT
+# Never expose this runner to other workflows or refs. See docs/unity-gates.md.
+name: Licensed Unity gates
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  # A denied request must fail, not look like a successful run of a skipped job.
+  # Check exact case before scheduling: Actions string comparisons ignore case.
+  authorize:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require manual opt-in and a trusted protected branch
+        shell: pwsh
+        env:
+          ENABLE_UNITY_GATES: ${{ vars.ENABLE_UNITY_GATES }}
+        run: |
+          if ($env:GITHUB_EVENT_NAME -cne 'workflow_dispatch' -or
+              $env:GITHUB_REPOSITORY -cne 'paiams/UnityGaussianSplatting-Shadow' -or
+              $env:GITHUB_REF_PROTECTED -ne 'true' -or
+              $env:GITHUB_REF -cnotin @('refs/heads/main', 'refs/heads/develop') -or
+              $env:ENABLE_UNITY_GATES -cne 'true') {
+            throw 'Licensed Unity gates disabled or untrusted dispatch.'
+          }
+
+  verify:
+    needs: authorize
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.repository == 'paiams/UnityGaussianSplatting-Shadow' &&
+      github.ref_protected == true &&
+      (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop') &&
+      vars.ENABLE_UNITY_GATES == 'true'
+    permissions:
+      contents: read
+    concurrency:
+      group: licensed-unity-gates
+      cancel-in-progress: false
+    runs-on:
+      group: unity-trusted
+      labels: [self-hosted, Windows, X64, unity-gpu]
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify Unity 6000.0.81f1 on the isolated GPU runner
+        shell: powershell
+        run: powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File tools/verify-unity-gates.ps1

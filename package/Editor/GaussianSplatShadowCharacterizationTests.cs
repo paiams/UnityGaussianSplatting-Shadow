@@ -819,6 +819,16 @@ namespace GaussianSplatting.Editor
                     "EnsureCompute(GaussianQuantileShadow) must succeed on graphics-enabled runner");
                 Require(qtsm.EnsureCompute(cs, out bool became2) && !became2,
                     "second EnsureCompute with same shader must report becameSupported=false");
+                cs.GetKernelThreadGroupSizes(cs.FindKernel("CSQtsmProjectAndCount"), out uint projectSize, out _, out _);
+                cs.GetKernelThreadGroupSizes(cs.FindKernel("CSQtsmCalcSharedLightData"), out uint sharedSize, out _, out _);
+                Require(projectSize > 0 && qtsm.ProjectGroupSize == projectSize &&
+                        sharedSize > 0 && qtsm.SharedGroupSize == sharedSize,
+                    "QTSM group sizes must be cached before the first allocation check");
+
+                Require(!qtsm.EnsureCompute(null, out _) && qtsm.ProjectGroupSize == 0 && qtsm.SharedGroupSize == 0,
+                    "a missing shader must invalidate both cached group sizes");
+                Require(qtsm.EnsureCompute(cs, out _) && qtsm.ProjectGroupSize == projectSize && qtsm.SharedGroupSize == sharedSize,
+                    "reloading the shader must restore both group sizes");
 
                 // Single-light targets with and without mesh depth.
                 Require(qtsm.EnsureSingleTargets(64, true), "EnsureSingleTargets(64, true) failed");
@@ -866,7 +876,7 @@ namespace GaussianSplatting.Editor
 
                 // Overflow generation bump & release idempotence.
                 int gen0 = qtsm.OverflowGeneration;
-                qtsm.PollOverflow(100);
+                qtsm.PollOverflow();
                 Require(!qtsm.IsOverflowReadbackPending, "PollOverflow without dispatch must be a no-op");
 
                 Require(qtsm.EnsureSingleTargets(64, false), "EnsureSingleTargets for dispatch failed");
@@ -877,7 +887,7 @@ namespace GaussianSplatting.Editor
                 qtsm.DispatchSlice(cmd, 64, 0, Matrix4x4.identity, Matrix4x4.Perspective(90f, 1f, 0.1f, 10f),
                     0.1f, 10f, new List<GaussianSplatRenderer>(), 1);
                 Require(qtsm.IsDispatchPendingReadback, "DispatchSlice should mark dispatch pending readback");
-                qtsm.PollOverflow(1);
+                qtsm.PollOverflow();
                 Require(!qtsm.IsDispatchPendingReadback, "PollOverflow should clear IsDispatchPendingReadback");
 
                 qtsm.ReleaseBuffers();

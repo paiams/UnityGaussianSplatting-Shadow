@@ -23,7 +23,7 @@
 
 | id | dimension | file:line | severity | effort | recommendation |
 | --- | --- | --- | --- | --- | --- |
-| `test.repo.no-ci-or-automated-tests` | Test debt | `.github/workflows/shader-compile.yml` (new) | medium | M | Shader compile gate is now in CI (`tools/compile-qtsm-kernels.ps1`, 8 kernels × FXC/DXC). Still manual: Unity batchmode compile (local helper `tools/verify-unity-compile.ps1` added) and render smoke tests; add a headless render hash test and a licensed/self-hosted Unity compile job. |
+| `test.repo.no-ci-or-automated-tests` | Test debt | [Licensed Unity gates](./unity-gates.md) | medium | M | `tools/verify-unity-gates.ps1` passed locally on Unity 6000.0.81f1: three cold pipeline compiles plus URP format, shadow characterization, pinned image comparison, streaming, wizard and collision tests. Hosted shader CI is separate. Keep this item open until the opt-in workflow succeeds on a trusted, isolated GPU runner for a reviewed revision. |
 
 ### NEW
 

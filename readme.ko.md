@@ -105,9 +105,13 @@ https://github.com/paiams/UnityGaussianSplatting-Shadow.git?path=/package#develo
 
 **지원 소스 포맷:** `.ply`(바이너리 3DGS), `.spz` 1~4 버전, `KHR_gaussian_splatting`을 사용하는 `.gltf`/`.glb`(기본 비압축 확장, POINTS 프리미티브, 씬 노드 변환, SH 0~3차), 번들 `.sog`(v1~v3; 비번들 SOG는 `GaussianSplatSogReader` API로 읽을 수 있음). SPZ v4 확장 레코드는 파싱하며, RUB가 아닌 좌표계 확장과 압축·미지원 glTF 확장은 명확한 오류로 거부합니다. SOG WebP 텍스처는 선택적 MIT `com.netpyoung.webp` 0.3.22 Unity 패키지가 필요하고, PNG/JPEG SOG 텍스처는 추가 패키지 없이 동작합니다. 또는 PlayCanvas SplatTransform으로 SOG를 SPZ/PLY로 변환하세요.
 
+[선택 사항인 WebP 설치 및 플레이어 검사](./docs/sog-webp.md) · [라이선스가 있는 Unity 에디터의 로컬 검사 및 선택적 CI](./docs/unity-gates.md)
+
 ### 스트리밍 및 LOD
 
-여러 방 규모의 스캔에는 `GaussianSplatStreamingVolume`을 추가하고 **Manifest Path**에 청크 경계와 LOD 소스 목록을 담은 JSON 매니페스트를 지정합니다. 화면에 보이는 청크를 우선하고, 활성 광원 근처의 화면 밖 청크에 그림자 관련 우선순위를 주며, 거리 하이스테리시스와 함께 스플랫 예산을 지킵니다. [스트리밍/LOD 매니페스트](./docs/streaming-lod.md)
+편집 모드에서 **Tools → Gaussian Splats → Create Streaming Demo**를 선택하고 Play를 누르세요. 외부 스캔 없이 구체와 매듭이 나타납니다. **Splat Budget**을 `256`으로 낮추면 두 모델 모두 낮은 LOD로 전환되고, `0`으로 바꾸면 둘 다 해제됩니다. 직접 준비한 Gaussian PLY는 [오프라인 분할 도구](./docs/streaming-lod.md#split-a-gaussian-ply-offline)로 매니페스트와 청크 파일을 생성하세요.
+
+여러 방 규모의 스캔에는 `GaussianSplatStreamingVolume`을 추가하고 **Manifest Path**에 청크 경계와 LOD 소스 목록을 담은 JSON 매니페스트를 지정합니다. 플레이 모드에서 화면에 보이는 청크를 우선하고, 활성 광원 근처에서 그림자에 영향을 주는 화면 밖 청크도 고려해 스플랫 예산 안에서 LOD를 선택합니다. **Sorted Blended**는 로드한 모든 청크를 함께 정렬하며 소량의 스플랫을 내릴 때 공유 GPU 버퍼를 재사용합니다. [스트리밍 및 LOD](./docs/streaming-lod.md)
 
 ### Scene Setup Wizard
 
@@ -122,6 +126,10 @@ https://github.com/paiams/UnityGaussianSplatting-Shadow.git?path=/package#develo
 **Apply to Scene**으로 새로 만든 `ShadowCatcher`는 스캔에서 측정한 환경광과 그림자가 맺히는 지점에 도달한 각 광원의 밝기에 따라 그림자 강도를 나눕니다. 광량을 낮추면 그림자도 옅어지고, **Shadow Strength**는 강도의 상한이 됩니다. 환경광 적용 옵션을 꺼도 그림자 강도는 이렇게 계산합니다. 기존 항목, 수동으로 추가한 광원과 `AutoSceneLights`는 이전처럼 그림자를 개별 적용합니다. 새 항목도 **Catcher Ambient Luminance**를 0으로 설정하면 이전 방식으로 돌아갑니다.
 
 균등하게 배치한 캡처 지점이 가구 안에 들어가거나 방 하나가 빠진다면 **Custom Sample Positions**를 켜고 월드 좌표 2~4개를 입력하세요. **Analyze Scene**을 누른 뒤 씬 뷰의 번호로 광원과 실제 등기구를 대조합니다. **World Position**과 **Range**를 조정하거나 후보의 선택을 해제할 수 있습니다. 범위 밖이라는 안내가 떠도 창밖의 빛이라면 그대로 둘 수 있습니다.
+
+### 충돌 메시 생성
+
+편집 모드에서 PLY 또는 SPZ 로딩이 끝난 렌더러 하나를 선택하고 **Tools → Gaussian Splats → Create Collision Proxy**를 누르세요. 정적 `MeshCollider`와 별도의 메시 에셋이 생성됩니다. 바닥과 출입구를 확인하고 충돌 레이어를 지정한 뒤 씬을 저장하세요. 이후 스캔을 수정해도 충돌체는 따라 바뀌지 않습니다. 실행 취소 시 오브젝트만 제거하고 다시 실행을 위해 에셋은 남깁니다.
 
 ### Indoor Humanoid Walk
 

@@ -37,6 +37,14 @@ namespace GaussianSplatting.Editor
             Test("SPZ v4 extensions", TestSpz);
             Test("glTF embedded POINTS", TestGltf);
             Test("SOG v2 PNG bundle", TestSog);
+            // A present but incompatible decoder must fail, not masquerade as a missing package.
+            bool requireWebP = Array.Exists(Environment.GetCommandLineArgs(),
+                arg => string.Equals(arg, "-requireWebP", StringComparison.OrdinalIgnoreCase));
+            if (requireWebP || Array.Exists(AppDomain.CurrentDomain.GetAssemblies(),
+                    a => a.GetName().Name == "unity.webp" || a.GetType("WebP.Texture2DExt", false) != null))
+                Test("SOG v2 lossless WebP bundle", TestSogWebP);
+            else
+                Test("SOG WebP missing dependency", TestSogMissingWebP);
             if (passed) Debug.Log("[FormatTests] PASS");
             else Debug.LogError("[FormatTests] FAIL");
             if (batch) EditorApplication.Exit(passed ? 0 : 1);
@@ -145,31 +153,37 @@ namespace GaussianSplatting.Editor
             finally { UnityEngine.Object.DestroyImmediate(texture); }
         }
 
-        static void TestSog()
+        static GaussianSplatData ReadSogBundle(string extension, byte[] lo, byte[] hi, byte[] scales, byte[] quats, byte[] sh0)
         {
-            // Zero codebooks give unit scales and neutral DC. Tag 252 omits W.
+            // Zero codebooks give unit scales and neutral DC for every index.
             string meta = @"{
                 ""version"":2,""count"":2,
-                ""means"":{""mins"":[-1,-1,-1],""maxs"":[1,1,1],""files"":[""lo.png"",""hi.png""]},
-                ""scales"":{""codebook"":[TABLE],""files"":[""scales.png""]},
-                ""quats"":{""files"":[""quats.png""]},
-                ""sh0"":{""codebook"":[TABLE],""files"":[""sh0.png""]}
-            }".Replace("TABLE", string.Join(",", new int[256]));
-            var zero = new Color32(0, 0, 0, 255);
-            var max = new Color32(255, 255, 255, 255);
-            var identity = new Color32(128, 128, 128, 252);
+                ""means"":{""mins"":[-1,-1,-1],""maxs"":[1,1,1],""files"":[""lo.EXT"",""hi.EXT""]},
+                ""scales"":{""codebook"":[TABLE],""files"":[""scales.EXT""]},
+                ""quats"":{""files"":[""quats.EXT""]},
+                ""sh0"":{""codebook"":[TABLE],""files"":[""sh0.EXT""]}
+            }".Replace("EXT", extension).Replace("TABLE", string.Join(",", new int[256]));
             using var stream = new MemoryStream();
             using (var zip = new ZipArchive(stream, ZipArchiveMode.Create, true))
             {
                 AddEntry(zip, "meta.json", Encoding.UTF8.GetBytes(meta));
-                AddEntry(zip, "lo.png", Png(zero, max));
-                AddEntry(zip, "hi.png", Png(zero, max));
-                AddEntry(zip, "scales.png", Png(zero, zero));
-                AddEntry(zip, "quats.png", Png(identity, identity));
-                AddEntry(zip, "sh0.png", Png(zero, zero));
+                AddEntry(zip, $"lo.{extension}", lo);
+                AddEntry(zip, $"hi.{extension}", hi);
+                AddEntry(zip, $"scales.{extension}", scales);
+                AddEntry(zip, $"quats.{extension}", quats);
+                AddEntry(zip, $"sh0.{extension}", sh0);
             }
             stream.Position = 0;
-            using var data = GaussianSplatSogReader.ReadBundle(stream);
+            return GaussianSplatSogReader.ReadBundle(stream);
+        }
+
+        static void TestSog()
+        {
+            var zero = new Color32(0, 0, 0, 255);
+            var max = new Color32(255, 255, 255, 255);
+            var identity = new Color32(128, 128, 128, 252);
+            byte[] means = Png(zero, max), zeros = Png(zero, zero);
+            using var data = ReadSogBundle("png", means, means, zeros, Png(identity, identity), zeros);
             Vector3 extent = Vector3.one * (Mathf.Exp(1f) - 1f);
             CheckPair(data, -extent, extent);
 
@@ -178,6 +192,45 @@ namespace GaussianSplatting.Editor
                 AddEntry(zip, "meta.json", Encoding.UTF8.GetBytes("{\"version\":2}"));
             invalid.Position = 0;
             ExpectInvalid("missing SOG sections", () => GaussianSplatSogReader.ReadBundle(invalid).Dispose());
+        }
+
+        static GaussianSplatData ReadWebPSog(bool truncate = false)
+        {
+            // 1x2 lossless VP8L, encoded with Pillow/libwebp. Top-to-bottom RGBA in docs/sog-webp.md.
+            byte[] lo = Convert.FromBase64String("UklGRiAAAABXRUJQVlA4TBMAAAAvAEAAAA8w//O///MfPJiAiP6HAA==");
+            byte[] hi = Convert.FromBase64String("UklGRiAAAABXRUJQVlA4TBMAAAAvAEAAAA8w//s///MfWpiAiP5HAA==");
+            byte[] quats = Convert.FromBase64String("UklGRiAAAABXRUJQVlA4TBMAAAAvAEAAEA8wgAM4gMsfD5iAiP6HAA==");
+            byte[] sh0 = Convert.FromBase64String("UklGRh4AAABXRUJQVlA4TBEAAAAvAEAAEA8QEQcCDDEBEf0PAQA=");
+            if (truncate) Array.Resize(ref lo, 12); // RIFF header and WEBP signature only.
+            return ReadSogBundle("webp", lo, hi, hi, quats, sh0);
+        }
+
+        static void TestSogMissingWebP()
+        {
+            try { ReadWebPSog().Dispose(); }
+            catch (NotSupportedException e)
+            {
+                Require(e.Message.Contains("lo.webp") && e.Message.Contains("com.netpyoung.webp 0.3.22") &&
+                        e.Message.Contains("SplatTransform"), $"Missing WebP instructions: {e.Message}");
+                return;
+            }
+            throw new InvalidOperationException("Expected NotSupportedException without the WebP decoder");
+        }
+
+        static void TestSogWebP()
+        {
+            using var data = ReadWebPSog();
+            // Top XYZ = (0x0000, 0xff00, 0xffff); bottom is the bitwise complement.
+            float full = Mathf.Exp(1f) - 1f, y = Mathf.Exp(1f - 2f * 255f / 65535f) - 1f;
+            var extent = new Vector3(full, y, full);
+            CheckPair(data, -extent, extent);
+            Require(Mathf.Approximately(math.asfloat(data.positions[1]), y) && Mathf.Approximately(math.asfloat(data.positions[2]), full) &&
+                    Mathf.Approximately(math.asfloat(data.positions[4]), -y) && Mathf.Approximately(math.asfloat(data.positions[5]), -full),
+                "Wrong WebP Y/Z values or row order");
+            Require((data.geometry[0] >> 30) == 3 && (data.geometry[3] >> 30) == 0, "Expected WebP quaternion tags W then X");
+            Require((data.geometry[2] >> 16) == math.f32tof16(64f / 255f) && (data.geometry[5] >> 16) == math.f32tof16(192f / 255f),
+                "Wrong WebP opacity values or row order");
+            ExpectInvalid("truncated lo.webp", () => ReadWebPSog(truncate: true).Dispose());
         }
     }
 }

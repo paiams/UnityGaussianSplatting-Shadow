@@ -55,7 +55,10 @@ try {
 
 if (-not (Test-Path -LiteralPath $logPath -PathType Leaf)) { throw "FAIL: Unity produced no log at $logPath (exit=$exitCode)" }
 $errorPattern = 'error CS\d+|Scripts have compiler errors|Shader error|^\s*(Error\b|Fatal error|\w+(\.\w+)*Exception:|Exception:|Aborting batchmode)|\bERROR:|\[ShadowRegression\] FAIL'
-$issues = @(Select-String -LiteralPath $logPath -Pattern $errorPattern | ForEach-Object { $_.Line.Trim() } | Select-Object -Unique)
+# Match only the two optional lookups allowed by verify-shadow-characterization.ps1.
+$optionalLicensing = '^\[Licensing::(?:Module\] Error: Access token is unavailable; failed to update|Client\] Error: Code 404 while processing request \(status: Found 0 entitlement groups and 0 free entitlements matching requested entitlement ids\))$'
+$issues = @(Select-String -LiteralPath $logPath -Pattern $errorPattern | ForEach-Object { $_.Line.Trim() } |
+    Where-Object { $_ -cnotmatch $optionalLicensing } | Select-Object -Unique)
 # A zero exit without the completion marker (e.g. early editor shutdown) is not a pass.
 $completed = Select-String -LiteralPath $logPath -SimpleMatch '[ShadowRegression] PASS' -Quiet
 $reportPath = Join-Path $OutputDir 'report.json'
