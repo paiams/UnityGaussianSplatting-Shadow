@@ -83,7 +83,10 @@ namespace GaussianSplatting.Editor
             }
         }
 
-        void Scan()
+        internal Camera MainCamera => m_MainCamera;
+        internal int ShadowLightCount => m_ShadowLights.Count;
+
+        internal void Scan()
         {
             m_LastScanTime = EditorApplication.timeSinceStartup;
             m_Renderers = Object.FindObjectsByType<GaussianSplatRenderer>(FindObjectsSortMode.InstanceID);
@@ -152,6 +155,12 @@ namespace GaussianSplatting.Editor
                     if (s) return s;
                 return null;
             }
+        }
+
+        internal void SetSourcePath(string path)
+        {
+            m_SourcePath = path;
+            ValidatePath();
         }
 
         void ValidatePath()
@@ -248,10 +257,10 @@ namespace GaussianSplatting.Editor
         {
             EditorGUILayout.LabelField("Splat Source", EditorStyles.boldLabel);
             EditorGUI.BeginChangeCheck();
-            m_SourcePath = EditorGUILayout.TextField(new GUIContent("Source Path",
+            string path = EditorGUILayout.TextField(new GUIContent("Source Path",
                 "Path relative to StreamingAssets or current directory, an absolute path, or a URL (.ply/.spz/.gltf/.glb/.sog)"), m_SourcePath);
             if (EditorGUI.EndChangeCheck())
-                ValidatePath();
+                SetSourcePath(path);
             if (string.IsNullOrWhiteSpace(m_SourcePath))
                 EditorGUILayout.HelpBox("Enter a source path to create or assign a splat renderer.", MessageType.None);
             else if (m_PathError != null)
@@ -260,30 +269,40 @@ namespace GaussianSplatting.Editor
                 EditorGUILayout.HelpBox("Resolves to: " + m_ResolvedPath, MessageType.None);
         }
 
+        internal bool HasValidSource => !string.IsNullOrWhiteSpace(m_SourcePath) && m_PathError == null;
+        bool CanAssignToSelected => HasValidSource && SelectedRenderer != null;
+        internal bool CanApplyBasicSetup => HasValidSource || !string.IsNullOrWhiteSpace(TargetRenderer?.m_SourcePath);
+
+        // Share eligibility, Undo grouping and reporting between window buttons and batch callers.
+        internal bool TryCreateRenderer() => HasValidSource && RunAction("Create Splat Renderer", sb => CreateSplatRenderer(sb));
+        internal bool TryAssignToSelected() => CanAssignToSelected && RunAction("Assign Splat Source", sb => AssignSource(SelectedRenderer, sb));
+        internal bool TryEnsureShadowRenderer() => RunAction("Ensure Shadow Renderer", EnsureShadowRenderer);
+        internal bool TryConfigureSceneLights() => RunAction("Configure Scene Lights", ConfigureLights);
+        internal bool TryApplyBasicSetup() => CanApplyBasicSetup && RunAction("Gaussian Splat Basic Setup", ApplyBasicSetup);
+
         void DrawActions()
         {
             EditorGUILayout.LabelField("Actions", EditorStyles.boldLabel);
-            bool pathOk = !string.IsNullOrWhiteSpace(m_SourcePath) && m_PathError == null;
 
             using (new EditorGUILayout.HorizontalScope())
             {
-                using (new EditorGUI.DisabledScope(!pathOk))
+                using (new EditorGUI.DisabledScope(!HasValidSource))
                 {
                     if (GUILayout.Button(new GUIContent("Create Splat Renderer", "Creates a new GameObject with a Gaussian Splat Renderer using the source path.")))
-                        RunAction("Create Splat Renderer", sb => CreateSplatRenderer(sb));
+                        TryCreateRenderer();
                 }
-                using (new EditorGUI.DisabledScope(!pathOk || SelectedRenderer == null))
+                using (new EditorGUI.DisabledScope(!CanAssignToSelected))
                 {
                     if (GUILayout.Button(new GUIContent("Assign to Selected Renderer", "Sets the source path on the splat renderer selected in the Hierarchy.")))
-                        RunAction("Assign Splat Source", sb => AssignSource(SelectedRenderer, sb));
+                        TryAssignToSelected();
                 }
             }
             using (new EditorGUILayout.HorizontalScope())
             {
                 if (GUILayout.Button("Ensure Shadow Renderer"))
-                    RunAction("Ensure Shadow Renderer", sb => EnsureShadowRenderer(sb));
+                    TryEnsureShadowRenderer();
                 if (GUILayout.Button("Configure Scene Lights"))
-                    RunAction("Configure Scene Lights", sb => ConfigureLights(sb));
+                    TryConfigureSceneLights();
             }
             using (new EditorGUILayout.HorizontalScope())
             {
@@ -301,17 +320,17 @@ namespace GaussianSplatting.Editor
             }
 
             EditorGUILayout.Space(2);
-            using (new EditorGUI.DisabledScope(!pathOk && TargetRenderer == null))
+            using (new EditorGUI.DisabledScope(!CanApplyBasicSetup))
             {
                 if (GUILayout.Button(new GUIContent("Apply Basic Setup",
                         "Creates the splat renderer if none exists (or fills an empty source), ensures a shadow renderer and configures scene lights."),
                         GUILayout.Height(26)))
-                    RunAction("Gaussian Splat Basic Setup", ApplyBasicSetup);
+                    TryApplyBasicSetup();
             }
         }
 
         // Runs one action as a single Undo group and reports its summary or error in the window.
-        void RunAction(string undoName, Action<StringBuilder> action)
+        bool RunAction(string undoName, Action<StringBuilder> action)
         {
             Undo.IncrementCurrentGroup();
             Undo.SetCurrentGroupName(undoName);
@@ -331,6 +350,7 @@ namespace GaussianSplatting.Editor
             Undo.CollapseUndoOperations(group);
             m_Report = sb.ToString().TrimEnd();
             Scan();
+            return m_ReportType != MessageType.Error;
         }
 
         void OpenMenu(string path)
@@ -344,16 +364,15 @@ namespace GaussianSplatting.Editor
 
         void ApplyBasicSetup(StringBuilder sb)
         {
-            bool pathOk = !string.IsNullOrWhiteSpace(m_SourcePath) && m_PathError == null;
             var target = TargetRenderer;
             if (target == null)
             {
-                if (!pathOk) throw new InvalidOperationException("Enter a valid source path first.");
+                if (!HasValidSource) throw new InvalidOperationException("Enter a valid source path first.");
                 CreateSplatRenderer(sb);
             }
             else if (string.IsNullOrWhiteSpace(target.m_SourcePath))
             {
-                if (!pathOk) throw new InvalidOperationException($"'{target.name}' has no source path; enter a valid one.");
+                if (!HasValidSource) throw new InvalidOperationException($"'{target.name}' has no source path; enter a valid one.");
                 AssignSource(target, sb);
             }
             else

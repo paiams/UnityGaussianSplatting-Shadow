@@ -105,9 +105,13 @@ https://github.com/paiams/UnityGaussianSplatting-Shadow.git?path=/package#develo
 
 **Source formats:** `.ply` (binary 3DGS), `.spz` versions 1–4, `.gltf`/`.glb` with `KHR_gaussian_splatting` (baseline uncompressed extension, POINTS primitives, scene transforms, SH degree 0–3), and bundled `.sog` (v1–v3; unpacked SOG is available through `GaussianSplatSogReader`). SPZ v4 extension records are parsed; non-RUB coordinate-system extensions and compressed/unsupported glTF extensions are rejected with a clear error. SOG WebP textures require the optional MIT `com.netpyoung.webp` 0.3.22 Unity package; PNG/JPEG SOG textures work without it, or convert SOG to SPZ/PLY with PlayCanvas SplatTransform.
 
+[Optional WebP installation and player checks](./docs/sog-webp.md) · [Local and opt-in CI checks for licensed Unity editors](./docs/unity-gates.md)
+
 ### Streaming & LOD
 
-For multi-room scans, add `GaussianSplatStreamingVolume` and point **Manifest Path** at a JSON manifest of chunk bounds and LOD sources. It prioritizes visible chunks, keeps shadow-relevant off-screen chunks near active lights, and enforces a splat budget with distance hysteresis. See [Streaming & LOD manifest](./docs/streaming-lod.md).
+Choose **Tools → Gaussian Splats → Create Streaming Demo** in Edit Mode and press Play. The generated globe and knot need no external scan. Set **Splat Budget** to `256` for lower detail or `0` to unload both. For your own Gaussian PLY, use the [offline splitter](./docs/streaming-lod.md#split-a-gaussian-ply-offline) to generate a manifest and chunk files.
+
+For multi-room scans, add `GaussianSplatStreamingVolume` and point **Manifest Path** at a JSON manifest of chunk bounds and LOD sources. In Play mode the volume prioritizes visible chunks, keeps shadow-relevant off-screen chunks near active lights, and selects LODs within a splat budget. **Sorted Blended** sorts all loaded chunks together and reuses the shared GPU buffers across small evictions. See [Streaming & LOD](./docs/streaming-lod.md).
 
 ### Scene Setup Wizard
 
@@ -122,6 +126,10 @@ Set the playable bounds, click **Analyze Scene**, and review the inferred lights
 **Apply to Scene** now weights each new `ShadowCatcher` shadow by the light reaching the surface relative to the captured ambient light. Dimming a light weakens its shadow. **Shadow Strength** sets the maximum. Weighting works even if you leave ambient lighting disabled. Existing entries, manually added lights and `AutoSceneLights` keep independent shadows. Set **Catcher Ambient Luminance** to 0 on an entry to restore that behavior.
 
 Use **Custom Sample Positions** when a regular grid would land inside furniture or skip a room. Enter two to four world positions. In **Analyze Scene**, match the numbered lights in Scene view to the fixtures, then edit **World Position** and **Range** or deselect a candidate. The bounds notice is advisory. A window light may legitimately be outside.
+
+### Collision proxy
+
+In Edit Mode select one loaded PLY or SPZ renderer and choose **Tools → Gaussian Splats → Create Collision Proxy**. This creates a static `MeshCollider` and a separate mesh asset. Check floors and doorways, set the collision layer and save the scene. The proxy does not follow later scan edits. Undo removes the object but keeps the asset for Redo.
 
 ### Indoor Humanoid Walk
 

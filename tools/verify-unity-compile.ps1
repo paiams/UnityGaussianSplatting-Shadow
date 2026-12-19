@@ -3,7 +3,8 @@
 # Defaults: UNITY_EDITOR env var, else Unity 6000.0.81f1 from Unity Hub, all three example projects.
 param(
   [string]$UnityPath = "",
-  [string[]]$Projects = @("GaussianExample", "GaussianExample-URP", "GaussianExample-HDRP")
+  [string[]]$Projects = @("GaussianExample", "GaussianExample-URP", "GaussianExample-HDRP"),
+  [switch]$KeepLogs
 )
 
 $ErrorActionPreference = "Stop"
@@ -34,11 +35,9 @@ foreach ($name in $Projects) {
     $ErrorActionPreference = $prevEap
   }
 
-  $issues = @()
-  if (Test-Path $logPath) {
-    $issues = Select-String -Path $logPath -Pattern "error CS\d+|warning CS\d+|Scripts have compiler errors" -CaseSensitive:$false |
-      ForEach-Object { $_.Line.Trim() } | Select-Object -Unique
-  }
+  if (-not (Test-Path -LiteralPath $logPath -PathType Leaf)) { throw "Missing Unity compile log: $logPath (exit=$exitCode)" }
+  $issues = @(Select-String -LiteralPath $logPath -Pattern 'error CS\d+|warning CS\d+|Scripts have compiler errors|Asset import failed|\b[\w.]*Exception:|Shader (error|warning)' |
+    ForEach-Object { $_.Line.Trim() } | Select-Object -Unique)
   if ($exitCode -ne 0 -or $issues.Count -gt 0) {
     Write-Host ("FAIL {0} (exit={1})" -f $name, $exitCode)
     $issues | Select-Object -First 40 | ForEach-Object { Write-Host "  $_" }
@@ -46,7 +45,7 @@ foreach ($name in $Projects) {
     $failed = $true
   } else {
     Write-Host ("OK   {0}" -f $name)
-    if (Test-Path $logPath) { Remove-Item $logPath -Force }
+    if (-not $KeepLogs) { Remove-Item -LiteralPath $logPath -Force }
   }
 }
 

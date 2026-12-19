@@ -253,10 +253,17 @@ namespace GaussianSplatting.Runtime
         {
             long total = 0;
             string error = null;
-            var cs = quantile ? Qtsm.Compute : m_SplatUtilitiesCS;
-            cs.GetKernelThreadGroupSizes(quantile ? Qtsm.SharedKernel : m_SharedKernel, out uint sharedGroupSize, out _, out _);
-            // ShadowQtsmResources exposes no ProjectAndCount kernel view; resolve the kernel EnsureCompute validated by name.
-            cs.GetKernelThreadGroupSizes(quantile ? cs.FindKernel("CSQtsmProjectAndCount") : m_ViewKernel, out uint viewGroupSize, out _, out _);
+            uint sharedGroupSize, viewGroupSize;
+            if (quantile)
+            {
+                sharedGroupSize = Qtsm.SharedGroupSize;
+                viewGroupSize = Qtsm.ProjectGroupSize;
+            }
+            else
+            {
+                m_SplatUtilitiesCS.GetKernelThreadGroupSizes(m_SharedKernel, out sharedGroupSize, out _, out _);
+                m_SplatUtilitiesCS.GetKernelThreadGroupSizes(m_ViewKernel, out viewGroupSize, out _, out _);
+            }
             foreach (var gs in m_SplatRenderersScratch)
             {
                 total += gs.splatCount;
@@ -564,7 +571,9 @@ namespace GaussianSplatting.Runtime
 
             var cs = quantile ? Qtsm.Compute : m_SplatUtilitiesCS;
             int kernel = quantile ? Qtsm.SharedKernel : m_SharedKernel;
-            cs.GetKernelThreadGroupSizes(kernel, out uint groupSize, out _, out _);
+            uint groupSize;
+            if (quantile) groupSize = Qtsm.SharedGroupSize;
+            else cs.GetKernelThreadGroupSizes(kernel, out groupSize, out _, out _);
             cmd.SetComputeBufferParam(cs, kernel, s_SharedLightDataOutputID, m_SharedLightDataBuffer);
             cmd.SetComputeVectorParam(cs, s_ShadowFloaterParamsID, FloaterParams);
             int offset = 0;
@@ -592,7 +601,7 @@ namespace GaussianSplatting.Runtime
         internal bool EnsureAndBakeShadowMap(CommandBuffer cmd, bool drawMeshCasters, bool restoreInvertCulling,
             System.Action beforeBake = null, System.Action afterBake = null, Camera referenceCamera = null)
         {
-            Qtsm.PollOverflow(m_TotalSplats);
+            Qtsm.PollOverflow();
             if (IsMultiLightActive)
                 return EnsureAndBakeMultiLight(cmd, drawMeshCasters, restoreInvertCulling, beforeBake, afterBake, referenceCamera);
             if (m_BakedMultiLight)

@@ -46,7 +46,6 @@ namespace GaussianSplatting.Runtime
         {
             public readonly Matrix4x4 View, RawProjection;
             public readonly float Near, Far, WorldTexelSize;
-            public bool IsOrthographic => RawProjection.m33 == 1f;
 
             public ShadowProjection(Matrix4x4 view, Matrix4x4 rawProjection, float near, float far, float worldTexelSize = 0f)
             {
