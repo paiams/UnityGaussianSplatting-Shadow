@@ -1,53 +1,132 @@
 // SPDX-License-Identifier: MIT
 
+using System;
 using System.Collections.Generic;
-using Unity.Profiling;
-using Unity.Profiling.LowLevel;
 using UnityEngine;
-using UnityEngine.Experimental.Rendering;
 using UnityEngine.Rendering;
-using UnityEngine.SceneManagement;
-using UnityEngine.Serialization;
+using Object = UnityEngine.Object;
 
 namespace GaussianSplatting.Runtime
 {
-    public partial class GaussianSplatShadowRenderer : MonoBehaviour
+    // Borrowed for one draw. Only array slices may need a staging face before copying.
+    internal readonly struct ShadowMeshCasterTarget
     {
-        private void DrawMeshFaces(CommandBuffer cmd, RenderTexture shadowCubemap, bool quantile, bool restoreInvertCulling)
+        internal readonly RenderTexture Destination, CopyFace;
+        internal readonly int Slice, Resolution;
+        internal readonly CubemapFace Face;
+        internal bool IsArray => Face == CubemapFace.Unknown;
+
+        internal ShadowMeshCasterTarget(RenderTexture cubemap, CubemapFace face)
         {
-            if (!EnsureMeshCasterMaterial()) return;
-            var rawLightProj = Matrix4x4.Perspective(90f, 1f, GetEffectiveNearPlane(), GetEffectiveFarPlane());
-            // Cubemap face views have the opposite handedness of a regular camera view.
-            cmd.SetInvertCulling(true);
-            cmd.SetGlobalInteger(s_QtsmLinearDepthEncodingID, 0);
-            for (int i = 0; i < 6; ++i)
-                DrawMeshSlice(cmd, shadowCubemap, i, quantile, GetLightViewMatrixForFace((CubemapFace)i), rawLightProj);
-            cmd.SetInvertCulling(restoreInvertCulling);
+            Destination = cubemap;
+            Resolution = cubemap.width;
+            Face = face;
+            Slice = 0;
+            CopyFace = null;
         }
 
-        private bool EnsureMeshCasterMaterial()
+        internal ShadowMeshCasterTarget(RenderTexture array, int slice, RenderTexture copyFace = null)
         {
-            var meshShader = ResolveMeshShadowCasterShader();
+            Destination = array;
+            Resolution = array.width;
+            Face = CubemapFace.Unknown;
+            Slice = slice;
+            CopyFace = copyFace;
+        }
+    }
+
+    // One tracker per shadow renderer. Collect replaces the current light's selection;
+    // draw all of its faces before collecting the next light.
+    internal sealed class ShadowMeshCasterTracker
+    {
+        private static readonly int s_CutoutMapID = Shader.PropertyToID("_GSCutoutMap");
+        private static readonly int s_CutoutMapSTID = Shader.PropertyToID("_GSCutoutMap_ST");
+        private static readonly int s_CutoutParamsID = Shader.PropertyToID("_GSCutoutParams");
+        private static readonly (string Map, string ST)[] s_CutoutMaps =
+        {
+            ("_BaseMap", "_BaseMap_ST"), ("_BaseColorMap", "_BaseColorMap_ST"), ("_MainTex", "_MainTex_ST")
+        };
+
+        private readonly Func<Renderer[]> m_QueryScene;
+        private Renderer[] m_SceneMeshRenderers;
+        private int m_SceneMeshFrame = -1;
+        private Material m_MeshShadowCasterMaterial;
+        private readonly List<Renderer> m_MeshCasterScratch = new();
+        private readonly List<Material> m_MeshMaterialScratch = new();
+        private readonly Dictionary<int, CasterHashCacheEntry> m_CasterHashCache = new();
+        private int m_CasterHashFrame = -1;
+
+        struct CasterHashCacheEntry
+        {
+            public Renderer Renderer;
+            public int MeshId, MaterialHash, PoseHash;
+            public bool UntrackedDynamic;
+        }
+        private readonly List<SkinnedMeshRenderer> m_DeadSkinnedCasters = new();
+        private readonly Dictionary<SkinnedMeshRenderer, (Mesh Mesh, Transform[] Bones)> m_SkinnedBones = new();
+        private MaterialPropertyBlock m_CasterMpbScratch;
+
+        internal IReadOnlyList<Renderer> Casters => m_MeshCasterScratch;
+        internal bool HasUntrackedDynamic { get; private set; }
+        internal Shader BakedShader => m_MeshShadowCasterMaterial ? m_MeshShadowCasterMaterial.shader : null;
+
+        internal ShadowMeshCasterTracker() : this(QueryScene) { }
+
+        internal ShadowMeshCasterTracker(Func<Renderer[]> queryScene)
+        {
+            m_QueryScene = queryScene ?? throw new ArgumentNullException(nameof(queryScene));
+        }
+
+        private static Renderer[] QueryScene() => Object.FindObjectsByType<Renderer>(FindObjectsSortMode.None);
+
+        // Preserve the shared scene and hash snapshot for the rest of this rendered frame.
+        internal void MarkDirty() => m_SkinnedBones.Clear();
+
+        internal void Release()
+        {
+            DestroyMaterial();
+            m_SceneMeshRenderers = null;
+            m_SceneMeshFrame = m_CasterHashFrame = -1;
+            m_MeshCasterScratch.Clear();
+            m_MeshMaterialScratch.Clear();
+            m_CasterHashCache.Clear();
+            m_SkinnedBones.Clear();
+            m_DeadSkinnedCasters.Clear();
+            m_CasterMpbScratch = null;
+            HasUntrackedDynamic = false;
+        }
+
+        private void DestroyMaterial()
+        {
+            if (m_MeshShadowCasterMaterial)
+            {
+                if (Application.isPlaying) Object.Destroy(m_MeshShadowCasterMaterial);
+                else Object.DestroyImmediate(m_MeshShadowCasterMaterial);
+            }
+            m_MeshShadowCasterMaterial = null;
+        }
+
+        internal bool EnsureMaterial(Shader meshShader)
+        {
             if (!meshShader) return false;
             if (!m_MeshShadowCasterMaterial || m_MeshShadowCasterMaterial.shader != meshShader)
             {
-                DestroyResource(m_MeshShadowCasterMaterial);
+                DestroyMaterial();
                 m_MeshShadowCasterMaterial = new Material(meshShader) { hideFlags = HideFlags.HideAndDontSave };
             }
             return true;
         }
 
-        private void DrawMeshSlice(CommandBuffer cmd, RenderTexture shadowCubemap, int slice, bool quantile,
-            Matrix4x4 view, Matrix4x4 projection)
+        // Caller ensures the material and brackets the face loop with culling and light globals.
+        internal void DrawSlice(CommandBuffer cmd, ShadowMeshCasterTarget target, Matrix4x4 view, Matrix4x4 projection)
         {
-            int res = quantile ? m_QtsmMeshDepthRT.width : shadowCubemap.width;
-            bool copyFace = quantile && m_QtsmMeshDepthFaceRT;
-            int passOffset = quantile ? 4 : 0;
-            if (copyFace) cmd.SetRenderTarget(m_QtsmMeshDepthFaceRT);
-            else if (quantile) cmd.SetRenderTarget(m_QtsmMeshDepthRT, 0, CubemapFace.Unknown, slice);
-            else cmd.SetRenderTarget(shadowCubemap, 0, (CubemapFace)slice);
-            cmd.SetViewport(new Rect(0, 0, res, res));
-            if (quantile) cmd.ClearRenderTarget(true, true, Color.clear, 1f);
+            bool copyFace = target.CopyFace;
+            int passOffset = target.IsArray ? 4 : 0;
+            if (copyFace) cmd.SetRenderTarget(target.CopyFace);
+            else if (target.IsArray) cmd.SetRenderTarget(target.Destination, 0, CubemapFace.Unknown, target.Slice);
+            else cmd.SetRenderTarget(target.Destination, 0, target.Face);
+            cmd.SetViewport(new Rect(0, 0, target.Resolution, target.Resolution));
+            if (target.IsArray) cmd.ClearRenderTarget(true, true, Color.clear, 1f);
             cmd.SetViewProjectionMatrices(view, projection);
             foreach (var caster in m_MeshCasterScratch)
             {
@@ -74,7 +153,7 @@ namespace GaussianSplatting.Runtime
                     cmd.DrawRenderer(caster, m_MeshShadowCasterMaterial, sub, passOffset + (twoSided ? 3 : 2));
                 }
             }
-            if (copyFace) cmd.CopyTexture(m_QtsmMeshDepthFaceRT, 0, 0, m_QtsmMeshDepthRT, slice, 0);
+            if (copyFace) cmd.CopyTexture(target.CopyFace, 0, 0, target.Destination, target.Slice, 0);
         }
 
         private static Mesh GetCasterMesh(Renderer renderer)
@@ -161,7 +240,7 @@ namespace GaussianSplatting.Runtime
             int frame = Time.renderedFrameCount;
             if (m_SceneMeshRenderers == null || m_SceneMeshFrame != frame)
             {
-                m_SceneMeshRenderers = Object.FindObjectsByType<Renderer>(FindObjectsSortMode.None);
+                m_SceneMeshRenderers = m_QueryScene();
                 m_SceneMeshFrame = frame;
             }
             return m_SceneMeshRenderers;
@@ -221,12 +300,9 @@ namespace GaussianSplatting.Runtime
             return materialHash.ToHashCode();
         }
 
-        private void CollectLightMeshCasters(Vector3 lightPos, float far, out int stateHash) =>
-            CollectLightMeshCasters(GetSceneMeshRenderers(),
-                new Bounds(lightPos, Vector3.one * (far * 2f)), out stateHash);
-
-        private void CollectLightMeshCasters(Renderer[] renderers, Bounds lightBounds, out int stateHash)
+        internal void Collect(Bounds lightBounds, LayerMask layers, out int stateHash)
         {
+            var renderers = GetSceneMeshRenderers();
             int frame = Time.renderedFrameCount;
             if (m_CasterHashFrame != frame)
             {
@@ -238,12 +314,12 @@ namespace GaussianSplatting.Runtime
             foreach (var caster in m_DeadSkinnedCasters) m_SkinnedBones.Remove(caster);
             m_DeadSkinnedCasters.Clear();
             m_MeshCasterScratch.Clear();
-            m_HasUntrackedDynamicMeshCasters = false;
+            HasUntrackedDynamic = false;
             stateHash = 0;
             foreach (var caster in renderers)
             {
                 if (!caster || !(caster is MeshRenderer or SkinnedMeshRenderer) || !caster.enabled || !caster.gameObject.activeInHierarchy ||
-                    caster.shadowCastingMode == ShadowCastingMode.Off || (meshShadowCasterLayers.value & (1 << caster.gameObject.layer)) == 0 ||
+                    caster.shadowCastingMode == ShadowCastingMode.Off || (layers.value & (1 << caster.gameObject.layer)) == 0 ||
                     !caster.bounds.Intersects(lightBounds)) continue;
                 var mesh = GetCasterMesh(caster);
                 if (!mesh) continue;
@@ -263,7 +339,7 @@ namespace GaussianSplatting.Runtime
                     };
                     m_CasterHashCache[casterId] = cached;
                 }
-                m_HasUntrackedDynamicMeshCasters |= cached.UntrackedDynamic;
+                HasUntrackedDynamic |= cached.UntrackedDynamic;
                 // Unsorted scene queries can return static casters in a different order.
                 stateHash = unchecked(stateHash + System.HashCode.Combine(casterId, caster.transform.localToWorldMatrix,
                     caster.bounds, caster.shadowCastingMode, meshId, mesh.subMeshCount, cached.PoseHash, cached.MaterialHash));

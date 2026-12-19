@@ -5,7 +5,7 @@ This document estimates GPU memory for splat rendering and Compute Tile QTSM sha
 - **Measured** values come from the benchmark tables in [readme.md](../readme.md#performance--platform-support).
 - **Derived** values are computed from buffer strides, texture formats, and caps in the source code. They are not profiler readings.
 
-Source references are relative to `package/Runtime/`. `MultiLight.cs` and `Qtsm.cs` mean `GaussianSplatShadowRenderer.MultiLight.cs` and `GaussianSplatShadowRenderer.Qtsm.cs`. Line numbers match the source at the time of writing and may drift.
+Source references are relative to `package/Runtime/`. `MultiLight.cs`, `QtsmResources.cs`, and `MeshCasterTracker.cs` mean `GaussianSplatShadowRenderer.MultiLight.cs`, `GaussianSplatShadowQtsmResources.cs`, and `GaussianSplatShadowMeshCasterTracker.cs`. QTSM resource code formerly in `GaussianSplatShadowRenderer.Qtsm.cs` now lives in `GaussianSplatShadowQtsmResources.cs`. Line numbers match the source at the time of writing and may drift.
 
 ---
 
@@ -166,12 +166,12 @@ A multi-light benchmark should follow this protocol so its results can be compar
 | Shadow compute buffer allocation (52 / 44 B strides) | `package/Runtime/GaussianSplatShadowRenderer.cs:244–245,1366–1382` |
 | Light admission, slice counts, resolution caps, staging | `package/Runtime/GaussianSplatShadowRenderer.MultiLight.cs:200–217,245–277` |
 | Multi-light crossings/meta allocation | `package/Runtime/GaussianSplatShadowRenderer.MultiLight.cs:550–567` |
-| QTSM constants (56 B stride, 2.5M threshold, caps) | `package/Runtime/GaussianSplatShadowRenderer.Qtsm.cs:16–21` |
-| QTSM format selection | `package/Runtime/GaussianSplatShadowRenderer.Qtsm.cs:68–71` |
-| Per-tile cap and legacy resolution cap | `package/Runtime/GaussianSplatShadowRenderer.Qtsm.cs:87–94` |
-| Legacy bake textures and mesh depth textures | `package/Runtime/GaussianSplatShadowRenderer.Qtsm.cs:196–238` |
-| QTSM tile buffers `T(R)` | `package/Runtime/GaussianSplatShadowRenderer.Qtsm.cs:249–261` |
-| Overflow readback | `package/Runtime/GaussianSplatShadowRenderer.Qtsm.cs:169–193` |
+| QTSM constants (56 B stride, 2.5M threshold, caps) | `package/Runtime/GaussianSplatShadowQtsmResources.cs:24–30` |
+| QTSM format selection | `package/Runtime/GaussianSplatShadowQtsmResources.cs:144–149` |
+| Per-tile cap and legacy resolution cap | `package/Runtime/GaussianSplatShadowQtsmResources.cs:125–130` |
+| Legacy bake textures and mesh depth textures | `package/Runtime/GaussianSplatShadowQtsmResources.cs:252–281` |
+| QTSM tile buffers `T(R)` | `package/Runtime/GaussianSplatShadowQtsmResources.cs:392–405` |
+| Overflow readback | `package/Runtime/GaussianSplatShadowQtsmResources.cs:498–534` |
 | View data stride (40 B) | `package/Runtime/GaussianSplatRenderer.cs:95` |
 | View and sort buffer allocation | `package/Runtime/GaussianSplatRenderer.cs:324–348` |
 | Camera gather limits | `package/Runtime/GaussianSplatRenderer.cs:403–456` |

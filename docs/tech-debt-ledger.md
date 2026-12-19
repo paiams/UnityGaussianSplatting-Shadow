@@ -16,14 +16,14 @@
 | `error.runtime.shadow-caster-disables-component` | `EnsureShadowCasterMaterial` returns failure and logs once; it no longer sets `enabled = false` from the render path. | commit `8fcae10` |
 | `consistency.runtime.korean-only-package-strings` | All 58 Korean Inspector tooltips/headers and runtime log strings translated to English. | commit `8fcae10` |
 | `deps.package.unity-version-metadata` | Compatibility matrix documented in `docs/render-pipeline-integration.md`, `readme.md`, `readme.ko.md`; `package.json` keeps upstream `2022.3` floor intentionally. | docs commit |
+| `arch.runtime.shadow-renderer-god-class` | `ShadowMeshCasterTracker` owns caster tracking and slice drawing; `ShadowQtsmResources` owns QTSM allocation, dispatch, retirement and release. The renderer orchestrates both. | `package/Runtime/GaussianSplatShadowMeshCasterTracker.cs`, `package/Runtime/GaussianSplatShadowQtsmResources.cs` |
+| `contract.runtime.temporal-hash-manual-list` | Guard tests mutate inputs to `GetTemporalShadowHash` across legacy, point-light and multi-light paths and check stability for unchanged inputs. | `package/Editor/GaussianSplatShadowCharacterizationTests.cs` (`TestTemporalHash*`, `CheckSharedTail`) |
 
 ### CARRIED
 
 | id | dimension | file:line | severity | effort | recommendation |
 | --- | --- | --- | --- | --- | --- |
-| `arch.runtime.shadow-renderer-god-class` | Architectural decay | `package/Runtime/GaussianSplatShadowRenderer.cs:1` (1,652 lines; partial files `MultiLight` 757, `Qtsm` 293, `MeshCasters` 262) | medium | L | The 2,836-line single file is split into four partial files by responsibility (partial split done). Remaining deepening: extract mesh-caster tracking and QTSM resource lifecycle into independent collaborators with explicit contracts; schedule via `omh-refactor-plan` before changing behavior. |
 | `test.repo.no-ci-or-automated-tests` | Test debt | `.github/workflows/shader-compile.yml` (new) | medium | M | Shader compile gate is now in CI (`tools/compile-qtsm-kernels.ps1`, 8 kernels × FXC/DXC). Still manual: Unity batchmode compile (local helper `tools/verify-unity-compile.ps1` added) and render smoke tests; add a headless render hash test and a licensed/self-hosted Unity compile job. |
-| `contract.runtime.temporal-hash-manual-list` | Type & contract gaps | `package/Runtime/GaussianSplatShadowRenderer.cs` `GetTemporalShadowHash` | low | S | Hash fields are still listed manually (now split across legacy/multi-light sections); derive the hash from a shared parameter block or add a guard test. |
 
 ### NEW
 
